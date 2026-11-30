@@ -22,12 +22,10 @@ $distDir = "$root\src-tauri\binaries\build"
     --onefile `
     --name signer `
     --paths "$root\python" `
-    --add-data "$root\python\templates;templates" `
     --add-data "$root\python\assets;assets" `
     --collect-all torch `
     --collect-all transformers `
     --collect-all cv2 `
-    --collect-all weasyprint `
     --distpath $distDir `
     "$root\python\signer_cli.py"
 

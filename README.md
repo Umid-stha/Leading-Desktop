@@ -51,7 +51,7 @@ The Linux dev sidecar wrapper is `src-tauri/binaries/signer-x86_64-unknown-linux
 
 ## Where behavior comes from
 
-- CV PDF rendering: copied `cv_template.html`, rendered with Jinja2 + WeasyPrint.
+- CV PDF rendering: drawn locally with PyMuPDF, following the structure of the original `cv_template.html`.
 - MOL PDF placement: matches Django's `sign_pdf` logic, including page 2, first `"Signature"` match, 140x70 signature box, and 60x60 thumb box to the right.
 - Signature detection: copied from `Leading-test/signature_detector.py`.
 - Signature refinement: same OpenCV algorithm as the existing pipeline, now returning PNG bytes instead of writing debug files.
@@ -96,7 +96,7 @@ python/cv_core.py
 python/mol_core.py
 python/signature_detector.py
 python/signature_refine.py
-python/templates/cv_template.html
+python/templates/cv_template.html  # visual reference only
 python/assets/logoLMP.jpg
 src-tauri/src/main.rs
 src-tauri/tauri.conf.json

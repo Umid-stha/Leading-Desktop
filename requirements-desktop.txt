@@ -4,8 +4,6 @@
 torch>=2.15
 transformers>=5.24
 PyMuPDF
-WeasyPrint
-Jinja2
 opencv-python-headless>=5.1
 Pillow>=13
 numpy>=2.5
