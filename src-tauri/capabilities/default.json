@@ -8,7 +8,7 @@
     "dialog:allow-ask",
     "dialog:allow-open",
     "dialog:allow-save",
-    "process:allow-relaunch",
+    "process:allow-restart",
     "updater:default",
     {
       "identifier": "shell:allow-execute",
