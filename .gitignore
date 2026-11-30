@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.venv/
+vevn/
+__pycache__/
+*.pyc
+
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/build/
+src-tauri/binaries/*.exe
+
+*.key
+!*.pub
+
+.DS_Store
+*.log
