@@ -45,7 +45,11 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
-          releaseBody: "Windows installer for Leading Desktop."
+          releaseBody: |
+            Windows installer for Leading Desktop v0.1.2.
+
+            - Background job queue with completion notifications
+            - Improved passport signature detection and PNG cleanup
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

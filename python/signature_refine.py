@@ -1,30 +1,322 @@
-"""Passport signature crop refinement used by the desktop MOL signer.
+"""Passport signature refinement used by the desktop MOL signer.
 
-The detection step lives in ``signature_detector``. This module keeps the
-existing OpenCV refinement algorithm unchanged and returns PNG bytes so no
-intermediate files are written into the app directory.
+The detector in :mod:`signature_detector` only finds a crop. This module clears
+printed labels and specks, keeps the dominant handwriting cluster, and returns
+a tight transparent PNG as bytes so no intermediate files are written into the
+app directory.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TypedDict
 
 import cv2
 import numpy as np
 
-from signature_detector import SignatureDetection, detect_signature
+from signature_detector import SignatureDetection, WEAK_CONFIDENCE_FLOOR, detect_signature
+
+THRESHOLD_BLOCK_SIZE = 31
+THRESHOLD_C = 7
+
+MIN_COMPONENT_AREA_FLOOR = 12
+MIN_COMPONENT_AREA_RATIO = 0.00025
+TINY_COMPONENT_AREA = 24
+TINY_COMPONENT_SIZE = 10
+
+TOP_BAND_FRACTION = 0.05
+BOTTOM_BAND_FRACTION = 0.04
+EDGE_BAND_MAX_HEIGHT = 18
+BOTTOM_EDGE_BAND_MAX_HEIGHT = 14
+
+GROUP_OVERLAP_RATIO = 0.2
+GROUP_OVERLAP_FLOOR_PX = 2
+GROUP_Y_PROXIMITY_PX = 8
+GROUP_GAP_MIN_PX = 18
+GROUP_GAP_WIDTH_FRACTION = 0.10
+
+LARGE_COMPONENT_AREA_FRACTION = 0.25
+SMALL_OUTLIER_GAP_MIN_PX = 10
+SMALL_OUTLIER_GAP_WIDTH_FRACTION = 0.05
+
+ALPHA_BLUR_SIGMA = 9
+ALPHA_LOW_PERCENTILE = 10
+ALPHA_HIGH_PERCENTILE = 90
+MIN_ALPHA_RANGE = 8
+
+CROP_PAD_MIN_PX = 3
+CROP_PAD_WIDTH_FRACTION = 0.04
+CROP_PAD_HEIGHT_FRACTION = 0.08
+
+WEAK_CROP_PAD_MIN_PX = 8
+WEAK_CROP_PAD_WIDTH_FRACTION = 0.05
 
 
 class SignatureNotFoundError(RuntimeError):
     """Raised when no signature is detected above the confidence threshold."""
 
 
-def _save_debug(debug_dir: Path | None, name: str, image: np.ndarray) -> None:
+class Component(TypedDict):
+    label: int
+    x: int
+    y: int
+    w: int
+    h: int
+    area: int
+
+
+class RefineInfo(TypedDict):
+    crop_shape: tuple[int, int]
+    component_count: int
+    kept_component_count: int
+    kept_area: int
+    ink_bbox: tuple[int, int, int, int]
+    output_shape: tuple[int, int]
+
+
+def _connected_components(mask: np.ndarray) -> tuple[list[Component], np.ndarray]:
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    components: list[Component] = []
+    for label in range(1, count):
+        x, y, w, h, area = (int(value) for value in stats[label])
+        components.append(
+            {
+                "label": label,
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
+                "area": area,
+            }
+        )
+    return components, labels
+
+
+def _keepable_components(
+    components: list[Component], shape: tuple[int, int]
+) -> list[Component]:
+    """Drop noise and the printed text bands at the crop edges."""
+    height, width = shape
+    min_area = max(
+        MIN_COMPONENT_AREA_FLOOR,
+        round(MIN_COMPONENT_AREA_RATIO * height * width),
+    )
+    top_zone = max(4, round(TOP_BAND_FRACTION * height))
+    bottom_zone = max(3, round(BOTTOM_BAND_FRACTION * height))
+
+    kept: list[Component] = []
+    for component in components:
+        if component["area"] < min_area:
+            continue
+        if (
+            component["area"] < TINY_COMPONENT_AREA
+            and component["w"] <= TINY_COMPONENT_SIZE
+            and component["h"] <= TINY_COMPONENT_SIZE
+        ):
+            continue
+        if component["y"] <= top_zone and component["h"] <= EDGE_BAND_MAX_HEIGHT:
+            continue
+        if (
+            component["y"] + component["h"] >= height - bottom_zone
+            and component["h"] <= BOTTOM_EDGE_BAND_MAX_HEIGHT
+        ):
+            continue
+        if component["w"] <= 3 and component["h"] <= 8:
+            continue
+        kept.append(component)
+    return kept
+
+
+def _component_groups(
+    components: list[Component], width: int
+) -> list[list[Component]]:
+    """Group nearby strokes that are likely part of one handwriting cluster."""
+    parents = list(range(len(components)))
+
+    def find(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parents[right_root] = left_root
+
+    max_gap = max(GROUP_GAP_MIN_PX, round(GROUP_GAP_WIDTH_FRACTION * width))
+    for i, first in enumerate(components):
+        first_top = first["y"]
+        first_bottom = first["y"] + first["h"]
+        for j in range(i + 1, len(components)):
+            second = components[j]
+            second_top = second["y"]
+            second_bottom = second["y"] + second["h"]
+
+            overlap = max(
+                0, min(first_bottom, second_bottom) - max(first_top, second_top)
+            )
+            min_height = min(first["h"], second["h"])
+            overlaps_enough = overlap >= max(
+                GROUP_OVERLAP_FLOOR_PX, GROUP_OVERLAP_RATIO * min_height
+            )
+            if (
+                not overlaps_enough
+                and abs(first_top - second_top) > GROUP_Y_PROXIMITY_PX
+            ):
+                continue
+
+            gap = max(
+                0,
+                second["x"] - (first["x"] + first["w"]),
+                first["x"] - (second["x"] + second["w"]),
+            )
+            if gap > max_gap:
+                continue
+            union(i, j)
+
+    groups: dict[int, list[Component]] = {}
+    for index, component in enumerate(components):
+        groups.setdefault(find(index), []).append(component)
+    return list(groups.values())
+
+
+def _group_bounds(group: list[Component]) -> tuple[int, int, int, int]:
+    x1 = min(component["x"] for component in group)
+    y1 = min(component["y"] for component in group)
+    x2 = max(component["x"] + component["w"] for component in group)
+    y2 = max(component["y"] + component["h"] for component in group)
+    return x1, y1, x2, y2
+
+
+def _best_group(groups: list[list[Component]]) -> list[Component]:
+    def score(group: list[Component]) -> float:
+        x1, y1, x2, y2 = _group_bounds(group)
+        aspect = (x2 - x1) / max(1, y2 - y1)
+        area = sum(component["area"] for component in group)
+        return area * min(3.0, max(0.8, aspect))
+
+    return max(groups, key=score)
+
+
+def _horizontal_gap(left: Component, right: Component) -> int:
+    return max(
+        0,
+        right["x"] - (left["x"] + left["w"]),
+        left["x"] - (right["x"] + right["w"]),
+    )
+
+
+def _prune_small_outliers(group: list[Component], width: int) -> list[Component]:
+    """Keep substantial strokes; drop only specks detached from them."""
+    largest_area = max(component["area"] for component in group)
+    large = [
+        component
+        for component in group
+        if component["area"] >= LARGE_COMPONENT_AREA_FRACTION * largest_area
+    ]
+    if not large:
+        return group
+
+    small_gap_limit = max(
+        SMALL_OUTLIER_GAP_MIN_PX,
+        round(SMALL_OUTLIER_GAP_WIDTH_FRACTION * width),
+    )
+    kept: list[Component] = []
+    for component in group:
+        if component in large:
+            kept.append(component)
+            continue
+        nearest_gap = min(_horizontal_gap(component, anchor) for anchor in large)
+        if nearest_gap <= small_gap_limit:
+            kept.append(component)
+    return kept
+
+
+def _binary_mask(
+    labels: np.ndarray, components: list[Component], shape: tuple[int, int]
+) -> np.ndarray:
+    mask = np.zeros(shape, dtype=np.uint8)
+    for component in components:
+        mask[labels == component["label"]] = 255
+    return mask
+
+
+def _soft_alpha(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Use local ink darkness for anti-aliased, non-jagged edges."""
+    background = cv2.GaussianBlur(gray, (0, 0), sigmaX=ALPHA_BLUR_SIGMA)
+    darkness = np.clip(
+        background.astype(np.float32) - gray.astype(np.float32), 0, 255
+    )
+    ink_values = darkness[mask > 0]
+    if ink_values.size == 0:
+        return np.zeros_like(mask)
+
+    low = float(np.percentile(ink_values, ALPHA_LOW_PERCENTILE))
+    high = float(np.percentile(ink_values, ALPHA_HIGH_PERCENTILE))
+    if high - low < MIN_ALPHA_RANGE:
+        low, high = 0.0, 255.0
+
+    alpha = np.clip((darkness - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
+    alpha[mask == 0] = 0
+    alpha = cv2.GaussianBlur(alpha, (3, 3), 0)
+    alpha[mask == 0] = 0
+    return alpha
+
+
+def _tight_crop(alpha: np.ndarray, bounds: tuple[int, int, int, int]) -> np.ndarray:
+    x1, y1, x2, y2 = bounds
+    pad_x = max(CROP_PAD_MIN_PX, round((x2 - x1) * CROP_PAD_WIDTH_FRACTION))
+    pad_y = max(CROP_PAD_MIN_PX, round((y2 - y1) * CROP_PAD_HEIGHT_FRACTION))
+    x1 = max(0, x1 - pad_x)
+    y1 = max(0, y1 - pad_y)
+    x2 = min(alpha.shape[1], x2 + pad_x)
+    y2 = min(alpha.shape[0], y2 + pad_y)
+    return alpha[y1:y2, x1:x2]
+
+
+def _debug_image(debug_dir: Path | None, name: str, image: np.ndarray) -> None:
     if debug_dir is None:
         return
     debug_dir.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(debug_dir / name), image)
+
+
+def _refine_crop(crop: np.ndarray, debug_dir: Path | None) -> np.ndarray:
+    """Turn one detector crop into a tight, transparent BGRA signature."""
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    _debug_image(debug_dir, "debug_2_gray.png", gray)
+
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    threshold = cv2.adaptiveThreshold(
+        blurred,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV,
+        blockSize=THRESHOLD_BLOCK_SIZE,
+        C=THRESHOLD_C,
+    )
+    _debug_image(debug_dir, "debug_3_threshold.png", threshold)
+
+    components, labels = _connected_components(threshold)
+    candidates = _keepable_components(components, threshold.shape)
+    if not candidates:
+        raise ValueError("No usable signature strokes were found in the crop.")
+
+    groups = _component_groups(candidates, threshold.shape[1])
+    selected = _prune_small_outliers(_best_group(groups), threshold.shape[1])
+    mask = _binary_mask(labels, selected, threshold.shape)
+    _debug_image(debug_dir, "debug_4_selected.png", mask)
+
+    alpha = _soft_alpha(gray, mask)
+    alpha = _tight_crop(alpha, _group_bounds(selected))
+    _debug_image(debug_dir, "debug_5_alpha.png", alpha)
+
+    rgba = np.zeros((alpha.shape[0], alpha.shape[1], 4), dtype=np.uint8)
+    rgba[:, :, 3] = alpha
+    _debug_image(debug_dir, "debug_6_final.png", rgba)
+    return rgba
 
 
 def extract_signature(
@@ -35,11 +327,12 @@ def extract_signature(
     debug_dir_value = os.environ.get("LEADING_DEBUG_DIR")
     debug_dir = Path(debug_dir_value) if debug_dir_value else None
 
-    img = cv2.imread(str(image_path))
+    image_path = str(image_path)
+    img = cv2.imread(image_path)
     if img is None:
         raise ValueError(f"Could not load passport image: {image_path}")
 
-    detection = detect_signature(str(image_path), passport_type)
+    detection = detect_signature(image_path, passport_type)
     if not detection.found or detection.box is None:
         raise SignatureNotFoundError(
             "No signature was detected above the confidence threshold. "
@@ -47,41 +340,17 @@ def extract_signature(
         )
 
     y1, y2, x1, x2 = detection.box
-    signature_crop = img[y1:y2, x1:x2]
-    _save_debug(debug_dir, "debug_1_signature_crop.png", signature_crop)
+    context_pad = 0
+    if detection.confidence < WEAK_CONFIDENCE_FLOOR:
+        context_pad = max(
+            WEAK_CROP_PAD_MIN_PX,
+            round((x2 - x1) * WEAK_CROP_PAD_WIDTH_FRACTION),
+        )
+    crop = img[y1:y2, max(0, x1 - context_pad) : min(img.shape[1], x2 + context_pad)]
+    _debug_image(debug_dir, "debug_1_signature_crop.png", crop)
 
-    # Existing refinement step, unchanged.
-    gray = cv2.cvtColor(signature_crop, cv2.COLOR_BGR2GRAY)
-    _save_debug(debug_dir, "debug_2_gray.png", gray)
-
-    gray_blur = cv2.GaussianBlur(gray, (3, 3), 0)
-    _save_debug(debug_dir, "debug_3_blur.png", gray_blur)
-
-    thresh = cv2.adaptiveThreshold(
-        gray_blur,
-        255,
-        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-        cv2.THRESH_BINARY_INV,
-        blockSize=11,
-        C=5,
-    )
-    _save_debug(debug_dir, "debug_4_threshold.png", thresh)
-
-    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
-        thresh, connectivity=8
-    )
-    thresh_clean = np.zeros_like(thresh)
-    for i in range(1, num_labels):
-        area = stats[i, cv2.CC_STAT_AREA]
-        if area >= 10:
-            thresh_clean[labels == i] = 255
-    _save_debug(debug_dir, "debug_5_cleaned.png", thresh_clean)
-
-    rgba = np.zeros((thresh_clean.shape[0], thresh_clean.shape[1], 4), dtype=np.uint8)
-    rgba[:, :, 3] = thresh_clean
-
+    rgba = _refine_crop(crop, debug_dir)
     ok, encoded = cv2.imencode(".png", rgba)
     if not ok:
         raise RuntimeError("Could not encode the refined signature as PNG")
-
     return encoded.tobytes(), detection
