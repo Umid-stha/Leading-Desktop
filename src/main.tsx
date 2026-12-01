@@ -5,7 +5,7 @@ import App from "./App";
 import "./index.css";
 import { checkForUpdates } from "./lib/updater";
 
-checkForUpdates();
+void checkForUpdates({ silent: true });
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

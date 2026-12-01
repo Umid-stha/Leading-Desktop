@@ -60,7 +60,7 @@ Set `LEADING_DEBUG_DIR` to a writable folder if you want the intermediate refine
 
 ## Auto updates
 
-Tauri update signing is configured for GitHub Releases. The public key is committed in `src-tauri/tauri.conf.json`.
+Tauri update signing is configured for GitHub Releases. The GitHub repository must be public because the updater endpoint is an unauthenticated `releases/latest/download/latest.json` URL. The public key is committed in `src-tauri/tauri.conf.json`.
 
 The generated private key is stored outside this repo at:
 

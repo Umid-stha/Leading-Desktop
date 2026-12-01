@@ -10,6 +10,7 @@ use tauri::Manager;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FileInfo {
+    path: String,
     name: String,
     size: u64,
 }
@@ -27,6 +28,7 @@ fn file_info(path: String) -> Result<FileInfo, String> {
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
     Ok(FileInfo {
+        path: file.to_string_lossy().to_string(),
         name,
         size: metadata.len(),
     })
@@ -70,6 +72,7 @@ fn write_temp_file(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Resul
     fs::write(&path, &bytes).map_err(|err| format!("Could not save uploaded file: {err}"))?;
 
     Ok(FileInfo {
+        path: path.to_string_lossy().to_string(),
         name,
         size: bytes.len() as u64,
     })

@@ -18,10 +18,20 @@ from typing import Any
 from cv_core import generate_cv
 from mol_core import sign_pdf
 
+REQUIRED_KEYS = {
+    "cv": ("output",),
+    "mol": ("input_pdf", "passport", "thumb", "output"),
+}
+
 
 def _handle(request: dict[str, Any]) -> dict[str, Any]:
     command = request.get("command")
     payload = request.get("payload") or {}
+
+    if command in REQUIRED_KEYS:
+        missing = [key for key in REQUIRED_KEYS[command] if not payload.get(key)]
+        if missing:
+            raise ValueError(f"Missing required payload key(s): {', '.join(missing)}")
 
     if command == "cv":
         return generate_cv(payload, payload["output"])

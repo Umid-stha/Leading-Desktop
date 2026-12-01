@@ -16,8 +16,15 @@ export function isTauri(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
+function requirePath(file: PickedFile): PickedFile {
+  if (!file.path) {
+    throw new Error("The selected file did not include a usable path. Please reinstall the app.");
+  }
+  return file;
+}
+
 async function fileInfo(path: string): Promise<PickedFile> {
-  return invoke<PickedFile>("file_info", { path });
+  return requirePath(await invoke<PickedFile>("file_info", { path }));
 }
 
 /** Open a native Windows file picker. */
@@ -37,15 +44,17 @@ export async function pickFile(kind: "pdf" | "image"): Promise<PickedFile | null
   });
 
   if (typeof selected !== "string") return null;
-  return fileInfo(selected);
+  return requirePath(await fileInfo(selected));
 }
 
 /** Save a dropped browser File into the app data directory. */
 export async function saveDroppedFile(file: File): Promise<PickedFile> {
-  return invoke<PickedFile>("write_temp_file", {
-    name: file.name,
-    bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
-  });
+  return requirePath(
+    await invoke<PickedFile>("write_temp_file", {
+      name: file.name,
+      bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+    })
+  );
 }
 
 /** Open a native Windows save dialog. */
