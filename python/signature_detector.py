@@ -37,6 +37,12 @@ PASSPORT_ROIS: dict[str, tuple[float, float, float, float] | None] = {
     "N": (0.00, 0.80, 0.50, 0.95),
 }
 
+# Some scans place the signature outside the narrow ROI for the selected type.
+# If the primary ROI is weak, retry the other narrow ROI instead of the full
+# page, which tends to pick the passport photo.
+USE_FALLBACK_ROI = True
+FALLBACK_CONFIDENCE = 0.60
+
 _DETECTOR: Any | None = None
 _DETECTOR_LOCK = threading.Lock()
 
@@ -146,6 +152,77 @@ def _to_original_box(
     return y1, y2, x1, x2
 
 
+def _detect_in_roi(
+    image: Any,
+    roi: tuple[int, int, int, int] | None,
+    threshold: float,
+) -> tuple[SignatureDetection | None, str | None]:
+    """Run the detector on one ROI and return a detection or a failure reason."""
+    image_width, image_height = image.size
+
+    if roi is None:
+        detection_image = image
+        offset_x = 0
+        offset_y = 0
+    else:
+        roi_x1, roi_y1, roi_x2, roi_y2 = roi
+        if roi_x2 <= roi_x1 or roi_y2 <= roi_y1:
+            return None, "invalid_roi"
+        detection_image = image.crop(roi)
+        offset_x = roi_x1
+        offset_y = roi_y1
+
+    detector = _get_detector()
+    try:
+        predictions = detector(detection_image, threshold=0.0)
+    except Exception as exc:
+        raise RuntimeError(f"Signature detection failed: {exc}") from exc
+
+    candidates = [
+        prediction
+        for prediction in predictions
+        if float(prediction.get("score", 0.0)) >= threshold
+    ]
+
+    if not candidates:
+        return None, "no_box_above_threshold"
+
+    best_score = max(float(prediction.get("score", 0.0)) for prediction in candidates)
+    near_best = [
+        prediction
+        for prediction in candidates
+        if float(prediction.get("score", 0.0)) >= best_score - SCORE_TOLERANCE
+    ]
+    best = max(
+        near_best,
+        key=lambda prediction: (
+            _box_area(prediction.get("box") or {}),
+            float(prediction.get("score", 0.0)),
+        ),
+    )
+
+    box = _to_original_box(
+        best,
+        offset_x=offset_x,
+        offset_y=offset_y,
+        image_width=image_width,
+        image_height=image_height,
+    )
+
+    if box is None:
+        return None, "invalid_prediction_box"
+
+    return (
+        SignatureDetection(
+            found=True,
+            confidence=float(best.get("score", 0.0)),
+            box=box,
+            label=str(best.get("label")) if best.get("label") is not None else None,
+        ),
+        None,
+    )
+
+
 def detect_signature(
     image_path: str | Path,
     passport_type: str,
@@ -175,76 +252,31 @@ def detect_signature(
     except Exception as exc:
         raise ValueError(f"Could not open passport image: {path}") from exc
 
-    image_width, image_height = image.size
-    roi = _resolve_roi(passport_type, image_width, image_height)
+    width, height = image.size
+    primary_roi = _resolve_roi(passport_type, width, height)
+    primary, primary_reason = _detect_in_roi(image, primary_roi, threshold)
 
-    if roi is None:
-        detection_image = image
-        offset_x = 0
-        offset_y = 0
-    else:
-        roi_x1, roi_y1, roi_x2, roi_y2 = roi
-        if roi_x2 <= roi_x1 or roi_y2 <= roi_y1:
-            return SignatureDetection(
-                found=False,
-                confidence=0.0,
-                reason="invalid_roi",
-            )
-        detection_image = image.crop(roi)
-        offset_x = roi_x1
-        offset_y = roi_y1
+    fallback_floor = max(FALLBACK_CONFIDENCE, threshold)
+    if primary is not None and primary.confidence >= fallback_floor:
+        return primary
 
-    detector = _get_detector()
-    try:
-        predictions = detector(detection_image, threshold=0.0)
-    except Exception as exc:
-        raise RuntimeError(f"Signature detection failed: {exc}") from exc
+    if USE_FALLBACK_ROI:
+        alternate_type = "N" if passport_type == "O" else "O"
+        alternate_roi = _resolve_roi(alternate_type, width, height)
+        if alternate_roi != primary_roi:
+            alternate, _ = _detect_in_roi(image, alternate_roi, threshold)
+            if (
+                alternate is not None
+                and alternate.confidence >= fallback_floor
+                and (primary is None or alternate.confidence > primary.confidence)
+            ):
+                return alternate
 
-    candidates = [
-        prediction
-        for prediction in predictions
-        if float(prediction.get("score", 0.0)) >= threshold
-    ]
-
-    if not candidates:
-        return SignatureDetection(
-            found=False,
-            confidence=0.0,
-            reason="no_box_above_threshold",
-        )
-
-    best_score = max(float(prediction.get("score", 0.0)) for prediction in candidates)
-    near_best = [
-        prediction
-        for prediction in candidates
-        if float(prediction.get("score", 0.0)) >= best_score - SCORE_TOLERANCE
-    ]
-    best = max(
-        near_best,
-        key=lambda prediction: (
-            _box_area(prediction.get("box") or {}),
-            float(prediction.get("score", 0.0)),
-        ),
-    )
-
-    box = _to_original_box(
-        best,
-        offset_x=offset_x,
-        offset_y=offset_y,
-        image_width=image_width,
-        image_height=image_height,
-    )
-
-    if box is None:
-        return SignatureDetection(
-            found=False,
-            confidence=0.0,
-            reason="invalid_prediction_box",
-        )
+    if primary is not None:
+        return primary
 
     return SignatureDetection(
-        found=True,
-        confidence=float(best.get("score", 0.0)),
-        box=box,
-        label=str(best.get("label")) if best.get("label") is not None else None,
+        found=False,
+        confidence=0.0,
+        reason=primary_reason or "no_box_above_threshold",
     )
