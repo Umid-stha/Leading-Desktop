@@ -23,13 +23,16 @@ CONFIDENCE_THRESHOLD = 0.5
 # If two boxes are within this score margin, prefer the larger box. The model
 # sometimes splits one handwritten signature into overlapping strokes.
 SCORE_TOLERANCE = 0.05
+# Among near-best candidates, prefer a ROI belonging to the selected passport
+# type, but only when the score gap is tiny.
+TYPE_PREFERENCE_TOLERANCE = 0.02
 
-# Full-page detection picked the passport photo on both test images, so use a
-# narrow signature-area crop before running the model.
+# Full-page detection picked the passport photo on both test images, so use
+# narrow signature-area crops instead. All candidate ROIs are evaluated; the
+# selected passport type only breaks near-ties.
 USE_ROI = True
 
 # Normalized (x1, y1, x2, y2) regions for each passport type.
-# Only used when USE_ROI is True.
 PASSPORT_ROIS: dict[str, tuple[float, float, float, float] | None] = {
     # Holder's signature sits near the lower-middle of the data page.
     "O": (0.25, 0.80, 0.60, 0.94),
@@ -37,19 +40,20 @@ PASSPORT_ROIS: dict[str, tuple[float, float, float, float] | None] = {
     "N": (0.00, 0.80, 0.50, 0.95),
 }
 
-# Some scans place the signature outside the narrow ROI for the selected type.
-# If the primary ROI is weak, retry the other narrow ROI instead of the full
-# page, which tends to pick the passport photo.
-USE_FALLBACK_ROI = True
-FALLBACK_CONFIDENCE = 0.60
+# Some old-passport scans place the signature further right than the narrow O
+# ROI above. This wider old-passport ROI still excludes the left-side "Ref. no"
+# text that the N ROI catches on some old scans.
+OLD_WIDE_ROI: tuple[float, float, float, float] = (0.15, 0.75, 0.75, 0.98)
 
-# YOLOS boxes can be tight around the darkest strokes. Add a small margin so
-# faint signature edges survive the later refinement step. Weak detections get
-# a larger margin because their boxes tend to be the most conservative.
+# Weak detections get extra box padding because their boxes are conservative.
+WEAK_CONFIDENCE_FLOOR = 0.60
+
+# YOLOS boxes can be tight around the darkest strokes. Add a margin so faint
+# signature edges survive the later refinement step.
 BOX_PADDING_X_RATIO = 0.10
 BOX_PADDING_Y_RATIO = 0.15
-MIN_BOX_PADDING_PX = 4
-LOW_CONFIDENCE_PADDING_MULTIPLIER = 1.5
+MIN_BOX_PADDING_PX = 6
+LOW_CONFIDENCE_PADDING_MULTIPLIER = 2.0
 
 _DETECTOR: Any | None = None
 _DETECTOR_LOCK = threading.Lock()
@@ -106,15 +110,11 @@ def _normalize_passport_type(passport_type: str) -> str:
     return normalized
 
 
-def _resolve_roi(
-    passport_type: str,
+def _resolve_roi_norm(
+    roi: tuple[float, float, float, float] | None,
     image_width: int,
     image_height: int,
 ) -> tuple[int, int, int, int] | None:
-    if not USE_ROI:
-        return None
-
-    roi = PASSPORT_ROIS.get(passport_type)
     if roi is None:
         return None
 
@@ -127,10 +127,32 @@ def _resolve_roi(
     )
 
 
+def _resolve_roi(
+    passport_type: str,
+    image_width: int,
+    image_height: int,
+) -> tuple[int, int, int, int] | None:
+    if not USE_ROI:
+        return None
+
+    return _resolve_roi_norm(
+        PASSPORT_ROIS.get(passport_type),
+        image_width,
+        image_height,
+    )
+
+
 def _box_area(box: dict[str, float]) -> float:
     return max(0.0, box["xmax"] - box["xmin"]) * max(
         0.0, box["ymax"] - box["ymin"]
     )
+
+
+def _yxyx_area(box: tuple[int, int, int, int] | None) -> float:
+    if not box:
+        return 0.0
+    y1, y2, x1, x2 = box
+    return float(max(0, y2 - y1) * max(0, x2 - x1))
 
 
 def _to_original_box(
@@ -174,17 +196,19 @@ def _pad_box(
 
     multiplier = (
         LOW_CONFIDENCE_PADDING_MULTIPLIER
-        if confidence < max(FALLBACK_CONFIDENCE, threshold)
+        if confidence < max(WEAK_CONFIDENCE_FLOOR, threshold)
         else 1.0
     )
-    pad_x = max(
+    base_pad_x = max(
         MIN_BOX_PADDING_PX,
-        int(round(box_width * BOX_PADDING_X_RATIO * multiplier)),
+        int(round(box_width * BOX_PADDING_X_RATIO)),
     )
-    pad_y = max(
+    base_pad_y = max(
         MIN_BOX_PADDING_PX,
-        int(round(box_height * BOX_PADDING_Y_RATIO * multiplier)),
+        int(round(box_height * BOX_PADDING_Y_RATIO)),
     )
+    pad_x = int(round(base_pad_x * multiplier))
+    pad_y = int(round(base_pad_y * multiplier))
 
     return (
         max(0, y1 - pad_y),
@@ -283,7 +307,8 @@ def detect_signature(
 
     Args:
         image_path: Path to the passport image.
-        passport_type: "O" for old passport, "N" for new passport.
+        passport_type: "O" for old passport, "N" for new passport. Used as a
+            near-tie preference; every candidate ROI is still evaluated.
         threshold: Minimum confidence score.
 
     Returns:
@@ -304,30 +329,60 @@ def detect_signature(
         raise ValueError(f"Could not open passport image: {path}") from exc
 
     width, height = image.size
-    primary_roi = _resolve_roi(passport_type, width, height)
-    primary, primary_reason = _detect_in_roi(image, primary_roi, threshold)
 
-    fallback_floor = max(FALLBACK_CONFIDENCE, threshold)
-    if primary is not None and primary.confidence >= fallback_floor:
-        return primary
+    if USE_ROI:
+        roi_specs = (
+            ("O", _resolve_roi("O", width, height)),
+            ("O_WIDE", _resolve_roi_norm(OLD_WIDE_ROI, width, height)),
+            ("N", _resolve_roi("N", width, height)),
+        )
+    else:
+        roi_specs = (("FULL", None),)
 
-    if USE_FALLBACK_ROI:
-        alternate_type = "N" if passport_type == "O" else "O"
-        alternate_roi = _resolve_roi(alternate_type, width, height)
-        if alternate_roi != primary_roi:
-            alternate, _ = _detect_in_roi(image, alternate_roi, threshold)
-            if (
-                alternate is not None
-                and alternate.confidence >= fallback_floor
-                and (primary is None or alternate.confidence > primary.confidence)
-            ):
-                return alternate
+    candidates: list[tuple[str, SignatureDetection]] = []
+    failure_reason = "no_box_above_threshold"
+    seen_rois: set[tuple[int, int, int, int] | None] = set()
 
-    if primary is not None:
-        return primary
+    for spec_name, roi in roi_specs:
+        if roi in seen_rois:
+            continue
+        if roi is not None:
+            seen_rois.add(roi)
 
-    return SignatureDetection(
-        found=False,
-        confidence=0.0,
-        reason=primary_reason or "no_box_above_threshold",
+        detection, reason = _detect_in_roi(image, roi, threshold)
+        if detection is not None:
+            candidates.append((spec_name, detection))
+        elif failure_reason == "no_box_above_threshold" and reason:
+            failure_reason = reason
+
+    if not candidates:
+        return SignatureDetection(
+            found=False,
+            confidence=0.0,
+            reason=failure_reason,
+        )
+
+    best_confidence = max(detection.confidence for _, detection in candidates)
+    near_best = [
+        (spec_name, detection)
+        for spec_name, detection in candidates
+        if detection.confidence >= best_confidence - SCORE_TOLERANCE
+    ]
+
+    preferred_specs = {"O", "O_WIDE"} if passport_type == "O" else {"N"}
+    preferred = [
+        (spec_name, detection)
+        for spec_name, detection in near_best
+        if spec_name in preferred_specs
+        and detection.confidence
+        >= best_confidence - TYPE_PREFERENCE_TOLERANCE
+    ]
+
+    _, chosen = max(
+        preferred or near_best,
+        key=lambda item: (
+            item[1].confidence,
+            _yxyx_area(item[1].box),
+        ),
     )
+    return chosen
