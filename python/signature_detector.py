@@ -43,6 +43,14 @@ PASSPORT_ROIS: dict[str, tuple[float, float, float, float] | None] = {
 USE_FALLBACK_ROI = True
 FALLBACK_CONFIDENCE = 0.60
 
+# YOLOS boxes can be tight around the darkest strokes. Add a small margin so
+# faint signature edges survive the later refinement step. Weak detections get
+# a larger margin because their boxes tend to be the most conservative.
+BOX_PADDING_X_RATIO = 0.10
+BOX_PADDING_Y_RATIO = 0.15
+MIN_BOX_PADDING_PX = 4
+LOW_CONFIDENCE_PADDING_MULTIPLIER = 1.5
+
 _DETECTOR: Any | None = None
 _DETECTOR_LOCK = threading.Lock()
 
@@ -152,6 +160,40 @@ def _to_original_box(
     return y1, y2, x1, x2
 
 
+def _pad_box(
+    box: tuple[int, int, int, int],
+    confidence: float,
+    threshold: float,
+    image_width: int,
+    image_height: int,
+) -> tuple[int, int, int, int]:
+    """Expand a detection box slightly without leaving the image."""
+    y1, y2, x1, x2 = box
+    box_width = x2 - x1
+    box_height = y2 - y1
+
+    multiplier = (
+        LOW_CONFIDENCE_PADDING_MULTIPLIER
+        if confidence < max(FALLBACK_CONFIDENCE, threshold)
+        else 1.0
+    )
+    pad_x = max(
+        MIN_BOX_PADDING_PX,
+        int(round(box_width * BOX_PADDING_X_RATIO * multiplier)),
+    )
+    pad_y = max(
+        MIN_BOX_PADDING_PX,
+        int(round(box_height * BOX_PADDING_Y_RATIO * multiplier)),
+    )
+
+    return (
+        max(0, y1 - pad_y),
+        min(image_height, y2 + pad_y),
+        max(0, x1 - pad_x),
+        min(image_width, x2 + pad_x),
+    )
+
+
 def _detect_in_roi(
     image: Any,
     roi: tuple[int, int, int, int] | None,
@@ -212,10 +254,19 @@ def _detect_in_roi(
     if box is None:
         return None, "invalid_prediction_box"
 
+    confidence = float(best.get("score", 0.0))
+    box = _pad_box(
+        box,
+        confidence=confidence,
+        threshold=threshold,
+        image_width=image_width,
+        image_height=image_height,
+    )
+
     return (
         SignatureDetection(
             found=True,
-            confidence=float(best.get("score", 0.0)),
+            confidence=confidence,
             box=box,
             label=str(best.get("label")) if best.get("label") is not None else None,
         ),
