@@ -24,6 +24,14 @@ git commit -m "Scaffold Leading Desktop app"
 git push -u origin main
 ```
 
+## Background queue
+
+Both tools add work to a local queue instead of blocking the form. After you choose an output path, the job starts in the background and the form clears so you can prepare another document. Jobs run one at a time to avoid overloading the Python sidecar.
+
+Use the **Queue** button in the header to see queued, running, finished, and failed jobs. A toast notification appears when a job finishes or fails, and the queue button shows the number of active jobs. Finished jobs can be opened or removed from the queue.
+
+Notifications are in-app only; no OS notification permission is required.
+
 ## Windows setup
 
 Building the Windows installer must be done on Windows.

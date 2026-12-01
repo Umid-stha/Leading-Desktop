@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useState,
   type ChangeEvent,
   type DragEvent,
@@ -17,10 +18,10 @@ import {
 import {
   chooseSavePath,
   pickFile,
-  runSidecar,
   saveDroppedFile,
   type PickedFile,
 } from "../lib/bridge";
+import { enqueueJob, useJobs } from "../lib/jobQueue";
 import { formatSize } from "../lib/format";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -34,8 +35,8 @@ type Detection = {
 };
 
 type SignResult = {
-  output: string;
-  detection: Detection;
+  output?: string;
+  detection?: Detection | null;
 };
 
 const PDFSigner = () => {
@@ -49,12 +50,32 @@ const PDFSigner = () => {
   const [showModal, setShowModal] = useState(false);
   const [outputPath, setOutputPath] = useState("");
   const [detection, setDetection] = useState<Detection | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [queuedMessage, setQueuedMessage] = useState("");
+  const [submittedJobId, setSubmittedJobId] = useState<string | null>(null);
+  const jobs = useJobs();
+
+  const submittedJob = jobs.find((job) => job.id === submittedJobId);
+
+  useEffect(() => {
+    if (!submittedJob) return;
+
+    if (submittedJob.status === "completed") {
+      const result = submittedJob.result as SignResult | undefined;
+      setOutputPath(submittedJob.output ?? result?.output ?? "");
+      setDetection(result?.detection ?? null);
+      setShowModal(true);
+      setSubmittedJobId(null);
+    } else if (submittedJob.status === "failed") {
+      setError(submittedJob.error || "Signing failed.");
+      setSubmittedJobId(null);
+    }
+  }, [submittedJob]);
 
   const setField = (field: FieldName, file: PickedFile | null) => {
     setFormData((prev) => ({ ...prev, [field]: file }));
     setError("");
+    setQueuedMessage("");
   };
 
   const handlePick = async (field: FieldName) => {
@@ -96,6 +117,7 @@ const PDFSigner = () => {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
+    setQueuedMessage("");
 
     if (!formData.input_pdf || !formData.passport || !formData.thumb) {
       setError("Please upload all required files");
@@ -106,23 +128,31 @@ const PDFSigner = () => {
       const output = await chooseSavePath("signed_output.pdf");
       if (!output) return;
 
-      setIsSubmitting(true);
-      const result = await runSidecar<SignResult>("mol", {
-        input_pdf: formData.input_pdf.path,
-        passport: formData.passport.path,
-        thumb: formData.thumb.path,
-        passport_type: formData.passport_type || "N",
-        name_text: "Signature",
-        output,
+      const title = `Sign ${formData.input_pdf.name}`;
+      const jobId = enqueueJob({
+        kind: "mol",
+        title,
+        command: "mol",
+        payload: {
+          input_pdf: formData.input_pdf.path,
+          passport: formData.passport.path,
+          thumb: formData.thumb.path,
+          passport_type: formData.passport_type || "N",
+          name_text: "Signature",
+          output,
+        },
       });
 
-      setOutputPath(result.output);
-      setDetection(result.detection);
-      setShowModal(true);
+      setSubmittedJobId(jobId);
+      setQueuedMessage(`${title} was added to the queue. You can prepare another document.`);
+      setFormData((prev) => ({
+        input_pdf: null,
+        passport: null,
+        passport_type: prev.passport_type,
+        thumb: null,
+      }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -220,6 +250,15 @@ const PDFSigner = () => {
               </div>
             )}
 
+            {queuedMessage && (
+              <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg">
+                <div className="flex items-start gap-3">
+                  <CheckCircleIcon className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-600" />
+                  <p className="text-sm text-green-700">{queuedMessage}</p>
+                </div>
+              </div>
+            )}
+
             <div className="mb-6 p-4 bg-primary/5 border border-primary/20 rounded-lg">
               <div className="flex items-start gap-3">
                 <LightBulbIcon className="mt-0.5 h-5 w-5 flex-shrink-0 text-primary" />
@@ -300,24 +339,16 @@ const PDFSigner = () => {
               <button
                 type="submit"
                 disabled={
-                  isSubmitting ||
                   !formData.input_pdf ||
                   !formData.passport ||
                   !formData.thumb
                 }
                 className="px-8 py-3 bg-primary text-white rounded-lg hover:bg-primary/90 transition-all duration-200 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {isSubmitting ? (
-                  <span className="flex items-center gap-2">
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Signing PDF...
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-2">
-                    <PencilSquareIcon className="h-5 w-5" />
-                    Sign MOL
-                  </span>
-                )}
+                <span className="flex items-center gap-2">
+                  <PencilSquareIcon className="h-5 w-5" />
+                  Add to queue
+                </span>
               </button>
             </div>
           </form>

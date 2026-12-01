@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   AcademicCapIcon,
   ArrowLeftIcon,
@@ -17,55 +17,74 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   chooseSavePath,
   pickFile,
-  runSidecar,
   saveDroppedFile,
   type PickedFile,
 } from "../lib/bridge";
+import { enqueueJob, useJobs } from "../lib/jobQueue";
+
+const createInitialFormData = () => ({
+  name: "",
+  profession: "",
+  dob: "",
+  fatherName: "",
+  birthPlace: "",
+  motherName: "",
+  nationality: "",
+  gender: "",
+  maritalStatus: "",
+  languages: "",
+  education: "",
+  education_institute: "",
+  education_country: "",
+  experiences: [
+    {
+      company: "",
+      from: "",
+      to: "",
+      role: "",
+      responsibilities: "",
+    },
+  ],
+  skills: [""],
+  height: "",
+  weight: "",
+  bloodGroup: "",
+  medicalHistory: "",
+  passportNumber: "",
+  issueAddress: "",
+  issueDate: "",
+  expiryDate: "",
+  image: null as PickedFile | null,
+  addLogo: false,
+});
 
 const CVGen = () => {
   const [addImage, setAddImage] = useState(false);
 
-  const [formData, setFormData] = useState({
-    name: "",
-    profession: "",
-    dob: "",
-    fatherName: "",
-    birthPlace: "",
-    motherName: "",
-    nationality: "",
-    gender: "",
-    maritalStatus: "",
-    languages: "",
-    education: "",
-    education_institute: "",
-    education_country: "",
-    experiences: [
-      {
-        company: "",
-        from: "",
-        to: "",
-        role: "",
-        responsibilities: "",
-      },
-    ],
-    skills: [""],
-    height: "",
-    weight: "",
-    bloodGroup: "",
-    medicalHistory: "",
-    passportNumber: "",
-    issueAddress: "",
-    issueDate: "",
-    expiryDate: "",
-    image: null as PickedFile | null,
-    addLogo: false,
-  });
+  const [formData, setFormData] = useState(createInitialFormData);
 
   const [showModal, setShowModal] = useState(false);
   const [outputPath, setOutputPath] = useState("");
   const [activeSection, setActiveSection] = useState("basic");
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [queuedMessage, setQueuedMessage] = useState("");
+  const [submittedJobId, setSubmittedJobId] = useState<string | null>(null);
+  const jobs = useJobs();
+
+  const submittedJob = jobs.find((job) => job.id === submittedJobId);
+
+  useEffect(() => {
+    if (!submittedJob) return;
+
+    if (submittedJob.status === "completed") {
+      setOutputPath(submittedJob.output ?? "");
+      setShowModal(true);
+      setSubmittedJobId(null);
+    } else if (submittedJob.status === "failed") {
+      setError(submittedJob.error || "CV generation failed.");
+      setSubmittedJobId(null);
+    }
+  }, [submittedJob]);
 
   /** ------------------------
    * HANDLERS
@@ -147,12 +166,11 @@ const CVGen = () => {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
+    setQueuedMessage("");
 
     try {
       const output = await chooseSavePath("cv.pdf");
       if (!output) return;
-
-      setIsSubmitting(true);
 
       const payload: Record<string, unknown> = { output };
       Object.entries(formData).forEach(([key, value]) => {
@@ -165,13 +183,21 @@ const CVGen = () => {
         }
       });
 
-      const result = await runSidecar<{ output: string }>("cv", payload);
-      setOutputPath(result.output);
-      setShowModal(true);
+      const title = `CV · ${formData.name.trim() || "Untitled"}`;
+      const jobId = enqueueJob({
+        kind: "cv",
+        title,
+        command: "cv",
+        payload,
+      });
+
+      setSubmittedJobId(jobId);
+      setQueuedMessage(`${title} was added to the queue. You can start another CV.`);
+      setFormData(createInitialFormData());
+      setAddImage(false);
+      setActiveSection("basic");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -788,6 +814,15 @@ const CVGen = () => {
                 </div>
               )}
 
+              {queuedMessage && (
+                <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg">
+                  <div className="flex items-start gap-3">
+                    <CheckCircleIcon className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-600" />
+                    <p className="text-sm text-green-700">{queuedMessage}</p>
+                  </div>
+                </div>
+              )}
+
               <div className="mb-8">
                 <h2 className="text-2xl font-bold text-gray-800 mb-2">
                   {sections.find(s => s.id === activeSection)?.label}
@@ -821,17 +856,9 @@ const CVGen = () => {
                   {activeSection === sections[sections.length - 1].id ? (
                     <button
                       type="submit"
-                      disabled={isSubmitting}
-                      className="px-8 py-3 bg-green-500 text-white rounded-xl hover:bg-green-600 transition-all duration-200 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-8 py-3 bg-green-500 text-white rounded-xl hover:bg-green-600 transition-all duration-200 font-medium"
                     >
-                      {isSubmitting ? (
-                        <span className="flex items-center gap-2">
-                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                          Generating...
-                        </span>
-                      ) : (
-                        "Generate CV"
-                      )}
+                      Add to queue
                     </button>
                   ) : (
                     <button
