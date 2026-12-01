@@ -45,6 +45,12 @@ PASSPORT_ROIS: dict[str, tuple[float, float, float, float] | None] = {
 # text that the N ROI catches on some old scans.
 OLD_WIDE_ROI: tuple[float, float, float, float] = (0.15, 0.75, 0.75, 0.98)
 
+# On some old scans the signature sits at the far right. A flat, wide box there
+# is much more likely to be handwriting than the tall box around the face.
+OLD_RIGHT_ROI: tuple[float, float, float, float] = (0.65, 0.75, 1.00, 0.98)
+RIGHT_SIGNATURE_MIN_CONFIDENCE = 0.55
+SIGNATURE_ASPECT_RATIO_MIN = 3.0
+
 # Weak detections get extra box padding because their boxes are conservative.
 WEAK_CONFIDENCE_FLOOR = 0.60
 
@@ -153,6 +159,25 @@ def _yxyx_area(box: tuple[int, int, int, int] | None) -> float:
         return 0.0
     y1, y2, x1, x2 = box
     return float(max(0, y2 - y1) * max(0, x2 - x1))
+
+
+def _box_aspect_ratio(box: tuple[int, int, int, int] | None) -> float:
+    if not box:
+        return 0.0
+    y1, y2, x1, x2 = box
+    height = max(1, y2 - y1)
+    return max(0.0, x2 - x1) / height
+
+
+def _is_right_signature(
+    detection: SignatureDetection,
+    threshold: float,
+) -> bool:
+    """A far-right, flat box is handwriting; a tall one is not."""
+    return (
+        detection.confidence >= max(threshold, RIGHT_SIGNATURE_MIN_CONFIDENCE)
+        and _box_aspect_ratio(detection.box) >= SIGNATURE_ASPECT_RATIO_MIN
+    )
 
 
 def _to_original_box(
@@ -334,6 +359,7 @@ def detect_signature(
         roi_specs = (
             ("O", _resolve_roi("O", width, height)),
             ("O_WIDE", _resolve_roi_norm(OLD_WIDE_ROI, width, height)),
+            ("O_RIGHT", _resolve_roi_norm(OLD_RIGHT_ROI, width, height)),
             ("N", _resolve_roi("N", width, height)),
         )
     else:
@@ -351,6 +377,10 @@ def detect_signature(
 
         detection, reason = _detect_in_roi(image, roi, threshold)
         if detection is not None:
+            if spec_name == "O_RIGHT" and not _is_right_signature(
+                detection, threshold
+            ):
+                continue
             candidates.append((spec_name, detection))
         elif failure_reason == "no_box_above_threshold" and reason:
             failure_reason = reason
@@ -361,6 +391,21 @@ def detect_signature(
             confidence=0.0,
             reason=failure_reason,
         )
+
+    right_signatures = [
+        (spec_name, detection)
+        for spec_name, detection in candidates
+        if spec_name == "O_RIGHT" and _is_right_signature(detection, threshold)
+    ]
+    if right_signatures:
+        _, chosen = max(
+            right_signatures,
+            key=lambda item: (
+                item[1].confidence,
+                _yxyx_area(item[1].box),
+            ),
+        )
+        return chosen
 
     best_confidence = max(detection.confidence for _, detection in candidates)
     near_best = [
