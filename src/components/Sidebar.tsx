@@ -1,5 +1,6 @@
 import { DocumentTextIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { NavLink } from "react-router-dom";
+import logo from "../assets/logoLMP.jpg";
 
 const navigation = [
   { name: "Generate CV", href: "/cv-gen", icon: DocumentTextIcon },
@@ -11,9 +12,11 @@ const Sidebar = () => {
     <div className="w-64 bg-white shadow-lg flex flex-col">
       <div className="p-6 border-b border-gray-200">
         <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
-            <span className="text-white font-bold text-lg">LMP</span>
-          </div>
+          <img
+            src={logo}
+            alt="LMP Recruitment"
+            className="h-11 w-11 rounded-lg object-contain"
+          />
           <div>
             <h1 className="text-xl font-bold text-gray-900">LMP Recruitment</h1>
             <p className="text-sm text-gray-500">Desktop Tools</p>

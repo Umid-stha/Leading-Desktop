@@ -46,10 +46,13 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.3.
+            Windows installer for Leading Desktop v0.1.4.
 
-            - Redesigned Europa CV with a cleaner two-column layout
-            - Formatted dates and a consistent footer with page numbering
+            - Redesigned Europa CV with a cleaner two-column layout and larger, light-blue-accented typography
+            - Consistent CV generator layout with the MOL Signer
+            - Press Enter to advance to the next CV field instead of submitting the form
+            - Actual LMP logo in the app sidebar
+            - Warm Python sidecar and background model preload for faster CV and MOL jobs
             - Background job queue with completion notifications
             - Improved passport signature detection and PNG cleanup
           releaseDraft: false

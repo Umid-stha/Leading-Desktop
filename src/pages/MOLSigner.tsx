@@ -19,6 +19,7 @@ import {
   chooseSavePath,
   pickFile,
   saveDroppedFile,
+  warmupSidecar,
   type PickedFile,
 } from "../lib/bridge";
 import { enqueueJob, useJobs } from "../lib/jobQueue";
@@ -56,6 +57,12 @@ const PDFSigner = () => {
   const jobs = useJobs();
 
   const submittedJob = jobs.find((job) => job.id === submittedJobId);
+
+  useEffect(() => {
+    // Load the signature model while the user is choosing files so the first
+    // job does not pay the model-loading cost.
+    void warmupSidecar();
+  }, []);
 
   useEffect(() => {
     if (!submittedJob) return;

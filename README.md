@@ -28,6 +28,8 @@ git push -u origin main
 
 Both tools add work to a local queue instead of blocking the form. After you choose an output path, the job starts in the background and the form clears so you can prepare another document. Jobs run one at a time to avoid overloading the Python sidecar.
 
+The sidecar stays warm between jobs: the app starts it once at launch, and opening the MOL Signer preloads the signature model in the background. This avoids paying Python startup and model-loading costs for every CV or MOL job.
+
 Use the **Queue** button in the header to see queued, running, finished, and failed jobs. A toast notification appears when a job finishes or fails, and the queue button shows the number of active jobs. Finished jobs can be opened or removed from the queue.
 
 Notifications are in-app only; no OS notification permission is required.

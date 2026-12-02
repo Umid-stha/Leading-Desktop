@@ -41,9 +41,9 @@ BODY_GAP = 28.0
 MAIN_X = MARGIN_X + SIDEBAR_WIDTH + BODY_GAP
 MAIN_WIDTH = PAGE_WIDTH - MARGIN_X - MAIN_X
 
-# Europa palette: deep navy structure, teal accent, quiet neutral support.
+# Europa palette: original light blue accent, deep navy structure.
 NAVY = (0.10, 0.17, 0.28)
-ACCENT = (0.10, 0.39, 0.48)
+ACCENT = (25 / 255, 147 / 255, 208 / 255)  # original light blue
 INK = (0.16, 0.20, 0.25)
 MUTED = (0.42, 0.47, 0.52)
 HAIR = (0.84, 0.87, 0.90)
@@ -230,9 +230,9 @@ def _draw_header(writer: CVWriter, data: dict[str, Any], image_path: str | Path 
     photo_height = 94.0
     text_width = CONTENT_WIDTH - (photo_width + 24 if image_path else 0)
 
-    name_size = 29.0
+    name_size = 32.0
     while (
-        name_size > 20
+        name_size > 22
         and fitz.get_text_length(name, fontname=FONT_DISPLAY, fontsize=name_size)
         > text_width
     ):
@@ -242,7 +242,7 @@ def _draw_header(writer: CVWriter, data: dict[str, Any], image_path: str | Path 
         (MARGIN_X, TOP_MARGIN + 8),
         "Curriculum Vitae",
         fontname=FONT_BOLD,
-        fontsize=8,
+        fontsize=9,
         color=ACCENT,
     )
     page.insert_text(
@@ -253,10 +253,10 @@ def _draw_header(writer: CVWriter, data: dict[str, Any], image_path: str | Path 
         color=NAVY,
     )
     page.insert_text(
-        (MARGIN_X, TOP_MARGIN + 66),
+        (MARGIN_X, TOP_MARGIN + 68),
         profession,
         fontname=FONT_BOLD,
-        fontsize=11.5,
+        fontsize=12.5,
         color=ACCENT,
     )
 
@@ -267,10 +267,10 @@ def _draw_header(writer: CVWriter, data: dict[str, Any], image_path: str | Path 
     )
     if meta:
         page.insert_text(
-            (MARGIN_X, TOP_MARGIN + 84),
+            (MARGIN_X, TOP_MARGIN + 87),
             meta,
             fontname=FONT_REGULAR,
-            fontsize=8.5,
+            fontsize=9.5,
             color=MUTED,
         )
 
@@ -315,7 +315,7 @@ def _section_title(
     reserve: float = 0.0,
     small: bool = False,
 ) -> None:
-    title_size = 12.0 if small else 13.5
+    title_size = 13.0 if small else 14.5
     rule_width = 26.0 if small else 34.0
     writer.ensure(32.0 + reserve)
     page = writer.page
@@ -338,7 +338,7 @@ def _section_title(
         color=HAIR,
         width=0.6,
     )
-    writer.y += 32.0 if small else 34.0
+    writer.y += 34.0 if small else 36.0
 
 
 def _personal_rows(data: dict[str, Any]) -> list[tuple[str, str]]:
@@ -357,8 +357,8 @@ def _personal_rows(data: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _personal_row_height(value: str, width: float) -> float:
-    lines = _wrap_text(value, FONT_REGULAR, 9.3, width - 2)
-    return 15.0 + max(1, len(lines)) * 12.0 + 5.0
+    lines = _wrap_text(value, FONT_REGULAR, 10.5, width - 2)
+    return 16.0 + max(1, len(lines)) * 13.5 + 5.0
 
 
 def _draw_personal_details(writer: CVWriter, data: dict[str, Any]) -> None:
@@ -373,11 +373,11 @@ def _draw_personal_details(writer: CVWriter, data: dict[str, Any]) -> None:
             (writer.x, writer.y + 7),
             label,
             fontname=FONT_BOLD,
-            fontsize=7.2,
+            fontsize=8.0,
             color=ACCENT,
         )
-        lines = _wrap_text(value, FONT_REGULAR, 9.3, writer.width - 2)
-        _draw_lines(page, writer.x, writer.y + 16, lines, FONT_REGULAR, 9.3, INK, 12.0)
+        lines = _wrap_text(value, FONT_REGULAR, 10.5, writer.width - 2)
+        _draw_lines(page, writer.x, writer.y + 17, lines, FONT_REGULAR, 10.5, INK, 13.5)
         writer.y += _personal_row_height(value, writer.width)
 
 
@@ -400,8 +400,8 @@ def _draw_skills(
     for row in rows:
         row_height = 16.0
         for skill in row:
-            lines = _wrap_text(skill, FONT_REGULAR, 9.3, item_width - 12.0)
-            row_height = max(row_height, 3.0 + len(lines) * 12.5 + 4.0)
+            lines = _wrap_text(skill, FONT_REGULAR, 10.5, item_width - 12.0)
+            row_height = max(row_height, 3.0 + len(lines) * 13.5 + 4.0)
         row_heights.append(row_height)
 
     grid_height = sum(row_heights) + (4.0 if small else 6.0) * (len(rows) - 1)
@@ -419,9 +419,9 @@ def _draw_skills(
                 fill=ACCENT,
                 width=0,
             )
-            lines = _wrap_text(skill, FONT_REGULAR, 9.3, item_width - 12.0)
+            lines = _wrap_text(skill, FONT_REGULAR, 10.5, item_width - 12.0)
             _draw_lines(
-                page, x + 11, cursor_y, lines, FONT_REGULAR, 9.3, INK, 12.5
+                page, x + 11, cursor_y, lines, FONT_REGULAR, 10.5, INK, 13.5
             )
         cursor_y += row_height + (4.0 if small else 6.0)
 
@@ -436,13 +436,13 @@ def _draw_education(writer: CVWriter, data: dict[str, Any]) -> None:
     institute = _text(data.get("education_institute")) or "N/A"
     country = _text(data.get("education_country")) or "N/A"
     inner_width = writer.width - 14.0
-    title_lines = _wrap_text(education, FONT_DISPLAY, 11.5, inner_width)
-    institute_lines = _wrap_text(institute, FONT_BOLD, 9.5, inner_width)
-    country_lines = _wrap_text(country, FONT_REGULAR, 9, inner_width)
+    title_lines = _wrap_text(education, FONT_DISPLAY, 12.5, inner_width)
+    institute_lines = _wrap_text(institute, FONT_BOLD, 10.5, inner_width)
+    country_lines = _wrap_text(country, FONT_REGULAR, 10, inner_width)
     height = 16.0
-    height += len(title_lines) * 15.0
-    height += len(institute_lines) * 13.0
-    height += len(country_lines) * 12.0
+    height += len(title_lines) * 16.0
+    height += len(institute_lines) * 14.0
+    height += len(country_lines) * 13.0
 
     _section_title(writer, "Education", reserve=height + 8)
     page = writer.page
@@ -461,9 +461,9 @@ def _draw_education(writer: CVWriter, data: dict[str, Any]) -> None:
         cursor_y,
         title_lines,
         FONT_DISPLAY,
-        11.5,
+        12.5,
         NAVY,
-        15.0,
+        16.0,
     )
     cursor_y = _draw_lines(
         page,
@@ -471,9 +471,9 @@ def _draw_education(writer: CVWriter, data: dict[str, Any]) -> None:
         cursor_y,
         institute_lines,
         FONT_BOLD,
-        9.5,
+        10.5,
         ACCENT,
-        13.0,
+        14.0,
     )
     _draw_lines(
         page,
@@ -481,9 +481,9 @@ def _draw_education(writer: CVWriter, data: dict[str, Any]) -> None:
         cursor_y,
         country_lines,
         FONT_REGULAR,
-        9,
+        10,
         MUTED,
-        12.0,
+        13.0,
     )
 
     writer.y = top + height + 18.0
@@ -499,7 +499,7 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
 
     for experience in experiences:
         company_lines = _wrap_text(
-            experience.get("company"), FONT_DISPLAY, 11.5, inner_width
+            experience.get("company"), FONT_DISPLAY, 12.5, inner_width
         )
         date_text = " - ".join(
             part
@@ -509,25 +509,25 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
             )
             if part
         )
-        date_lines = _wrap_text(date_text, FONT_REGULAR, 8.5, inner_width)
-        role_lines = _wrap_text(experience.get("role"), FONT_BOLD, 9.5, inner_width)
+        date_lines = _wrap_text(date_text, FONT_REGULAR, 9.5, inner_width)
+        role_lines = _wrap_text(experience.get("role"), FONT_BOLD, 10.5, inner_width)
 
         responsibility_lines: list[list[str]] = []
         for responsibility in experience.get("responsibilities") or []:
-            lines = _wrap_text(responsibility, FONT_REGULAR, 9.3, inner_width - 14.0)
+            lines = _wrap_text(responsibility, FONT_REGULAR, 10.3, inner_width - 14.0)
             if lines:
                 responsibility_lines.append(lines)
 
         company_width = max(
             (
-                fitz.get_text_length(line, fontname=FONT_DISPLAY, fontsize=11.5)
+                fitz.get_text_length(line, fontname=FONT_DISPLAY, fontsize=12.5)
                 for line in company_lines
             ),
             default=0.0,
         )
         date_width = max(
             (
-                fitz.get_text_length(line, fontname=FONT_REGULAR, fontsize=8.5)
+                fitz.get_text_length(line, fontname=FONT_REGULAR, fontsize=9.5)
                 for line in date_lines
             ),
             default=0.0,
@@ -535,12 +535,12 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
         date_inline = bool(date_lines) and company_width + date_width + 20 <= inner_width
 
         height = 10.0
-        height += len(company_lines) * 15.0
+        height += len(company_lines) * 16.0
         if not date_inline:
-            height += len(date_lines) * 12.0
-        height += len(role_lines) * 13.0
+            height += len(date_lines) * 13.0
+        height += len(role_lines) * 14.0
         for lines in responsibility_lines:
-            height += len(lines) * 12.5 + 2.0
+            height += len(lines) * 13.5 + 2.0
         height += 8.0
 
         writer.ensure(height + 4.0)
@@ -555,15 +555,15 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
                 cursor_y,
                 company_lines,
                 FONT_DISPLAY,
-                11.5,
+                12.5,
                 NAVY,
-                15.0,
+                16.0,
             )
             page.insert_text(
-                (writer.x + writer.width - date_width, top + 11),
+                (writer.x + writer.width - date_width, top + 12),
                 date_lines[0],
                 fontname=FONT_REGULAR,
-                fontsize=8.5,
+                fontsize=9.5,
                 color=MUTED,
             )
         else:
@@ -573,9 +573,9 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
                 cursor_y,
                 company_lines,
                 FONT_DISPLAY,
-                11.5,
+                12.5,
                 NAVY,
-                15.0,
+                16.0,
             )
             cursor_y = _draw_lines(
                 page,
@@ -583,9 +583,9 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
                 cursor_y,
                 date_lines,
                 FONT_REGULAR,
-                8.5,
+                9.5,
                 MUTED,
-                12.0,
+                13.0,
             )
 
         cursor_y = _draw_lines(
@@ -594,9 +594,9 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
             cursor_y,
             role_lines,
             FONT_BOLD,
-            9.5,
+            10.5,
             ACCENT,
-            13.0,
+            14.0,
         )
         cursor_y += 2.0
 
@@ -614,13 +614,13 @@ def _draw_experiences(writer: CVWriter, experiences: list[dict[str, Any]]) -> No
                     width=0,
                 )
                 page.insert_text(
-                    (writer.x + 14, cursor_y + 9.5),
+                    (writer.x + 14, cursor_y + 10.3),
                     line,
                     fontname=FONT_REGULAR,
-                    fontsize=9.3,
+                    fontsize=10.3,
                     color=INK,
                 )
-                cursor_y += 12.5
+                cursor_y += 13.5
             cursor_y += 2.0
 
         writer.y = top + height
@@ -635,8 +635,8 @@ def _detail_rows(entries: list[tuple[str, Any]]) -> list[tuple[str, str]]:
 def _detail_column_height(rows: list[tuple[str, str]], width: float) -> float:
     height = 0.0
     for _, value in rows:
-        lines = _wrap_text(value, FONT_REGULAR, 9.3, width - 4)
-        height += 9.0 + len(lines) * 12.5 + 7.0
+        lines = _wrap_text(value, FONT_REGULAR, 10.3, width - 4)
+        height += 10.0 + len(lines) * 13.5 + 7.0
     return height
 
 
@@ -653,12 +653,12 @@ def _draw_detail_column(
             (x, cursor_y + 8),
             label,
             fontname=FONT_BOLD,
-            fontsize=7.2,
+            fontsize=8.0,
             color=ACCENT,
         )
-        lines = _wrap_text(value, FONT_REGULAR, 9.3, width - 4)
+        lines = _wrap_text(value, FONT_REGULAR, 10.3, width - 4)
         next_y = _draw_lines(
-            page, x, cursor_y + 17, lines, FONT_REGULAR, 9.3, INK, 12.5
+            page, x, cursor_y + 18, lines, FONT_REGULAR, 10.3, INK, 13.5
         )
         row_height = next_y - cursor_y + 4.0
         page.draw_line(
@@ -729,8 +729,8 @@ def _sidebar_height(
         if rows:
             height += 32.0
             for skill in rows:
-                lines = _wrap_text(skill, FONT_REGULAR, 9.3, SIDEBAR_WIDTH - 12.0)
-                height += max(16.0, 3.0 + len(lines) * 12.5 + 4.0)
+                lines = _wrap_text(skill, FONT_REGULAR, 10.5, SIDEBAR_WIDTH - 12.0)
+                height += max(17.0, 3.0 + len(lines) * 13.5 + 4.0)
             height += 14.0
     return height
 
@@ -757,7 +757,7 @@ def _finalize(writer: CVWriter, add_logo: bool) -> None:
                 (MARGIN_X + 24, footer_y + 5),
                 COMPANY_NAME,
                 fontname=FONT_REGULAR,
-                fontsize=7.5,
+                fontsize=8.5,
                 color=MUTED,
             )
         else:
@@ -765,13 +765,13 @@ def _finalize(writer: CVWriter, add_logo: bool) -> None:
                 (MARGIN_X, footer_y + 5),
                 "Curriculum Vitae",
                 fontname=FONT_REGULAR,
-                fontsize=7.5,
+                fontsize=8.5,
                 color=MUTED,
             )
 
         page_label = f"{index + 1} / {document.page_count}"
         label_width = fitz.get_text_length(
-            page_label, fontname=FONT_REGULAR, fontsize=7.5
+            page_label, fontname=FONT_REGULAR, fontsize=8.5
         )
         page.insert_text(
             (PAGE_WIDTH - MARGIN_X - label_width, footer_y + 5),

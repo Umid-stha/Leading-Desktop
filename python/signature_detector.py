@@ -109,6 +109,11 @@ def _get_detector() -> Any:
     return _DETECTOR
 
 
+def warm_detector() -> None:
+    """Load the detector ahead of the first detection request."""
+    _get_detector()
+
+
 def _normalize_passport_type(passport_type: str) -> str:
     normalized = (passport_type or "").strip().upper()
     if normalized not in {"O", "N"}:

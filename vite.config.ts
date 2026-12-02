@@ -7,6 +7,15 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    watch: {
+      ignored: [
+        "**/.venv/**",
+        "**/python/**",
+        "**/src-tauri/target/**",
+        "**/dist/**",
+        "**/.git/**",
+      ],
+    },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
