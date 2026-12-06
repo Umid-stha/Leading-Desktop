@@ -11,6 +11,7 @@ The model is loaded lazily once and reused across calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import threading
 from typing import Any
@@ -92,6 +93,10 @@ def _get_detector() -> Any:
     if _DETECTOR is None:
         with _DETECTOR_LOCK:
             if _DETECTOR is None:
+                # Newer transformers releases load optional hub kernels before
+                # any model can be used. The desktop sidecar does not bundle the
+                # `kernels` package, so keep that path disabled.
+                os.environ["USE_HUB_KERNELS"] = "NO"
                 import torch
                 from transformers import pipeline
 

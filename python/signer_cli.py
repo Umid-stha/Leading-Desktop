@@ -18,12 +18,18 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sys
 import threading
 import traceback
 from typing import Any
 
 RESPONSE_PREFIX = "@@SIGNER@@"
+
+# transformers >= 5.25 enables optional hub "kernels" when loading any model.
+# The bundled sidecar does not ship the `kernels` package, so disable that path
+# before transformers is imported. Must be set before the lazy imports below.
+os.environ["USE_HUB_KERNELS"] = "NO"
 
 REQUIRED_KEYS = {
     "cv": ("output",),

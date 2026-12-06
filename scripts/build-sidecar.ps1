@@ -9,7 +9,7 @@ if (-not (Test-Path $python)) {
 }
 
 & $python -m pip install --upgrade pip
-& $python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+& $python -m pip install "torch==2.15.0" --index-url https://download.pytorch.org/whl/cpu
 & $python -m pip install -r requirements-desktop.txt
 & $python -m pip install pyinstaller
 

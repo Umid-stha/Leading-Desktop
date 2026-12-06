@@ -17,8 +17,11 @@ import {
   DocumentTextIcon,
   ExclamationTriangleIcon,
   HeartIcon,
+  IdentificationIcon,
+  LanguageIcon,
   LightBulbIcon,
   PlusIcon,
+  SwatchIcon,
   UserIcon,
 } from "@heroicons/react/24/outline";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,9 +33,20 @@ import {
 } from "../lib/bridge";
 import { enqueueJob, useJobs } from "../lib/jobQueue";
 
+const emptyLanguageLevel = () => ({
+  language: "",
+  listening: "",
+  reading: "",
+  writing: "",
+  spokenProduction: "",
+  spokenInteraction: "",
+});
+
 const createInitialFormData = () => ({
   name: "",
   profession: "",
+  profile: "",
+  template: "europa",
   dob: "",
   fatherName: "",
   birthPlace: "",
@@ -40,7 +54,15 @@ const createInitialFormData = () => ({
   nationality: "",
   gender: "",
   maritalStatus: "",
+  religion: "",
   languages: "",
+  motherTongue: "",
+  languageLevels: [emptyLanguageLevel()],
+  address: "",
+  phone: "",
+  whatsapp: "",
+  email: "",
+  linkedin: "",
   education: "",
   education_institute: "",
   education_country: "",
@@ -65,6 +87,24 @@ const createInitialFormData = () => ({
   image: null as PickedFile | null,
   addLogo: false,
 });
+
+const CV_TEMPLATES = [
+  {
+    id: "europa",
+    name: "Europa",
+    description: "Modern light-blue sidebar. Compact, friendly and easy to scan.",
+  },
+  {
+    id: "europass",
+    name: "Europass Classic",
+    description: "Two-column Europass layout with the full CEFR language table.",
+  },
+  {
+    id: "minimal",
+    name: "Minimal",
+    description: "Clean single-column layout that reads well in ATS software.",
+  },
+] as const;
 
 const CVGen = () => {
   const [addImage, setAddImage] = useState(false);
@@ -113,6 +153,31 @@ const CVGen = () => {
   const removeSkill = (index: number) => {
     const updatedSkills = formData.skills.filter((_, idx) => idx !== index);
     setFormData({ ...formData, skills: updatedSkills });
+  };
+
+  const handleLanguageLevelChange = (
+    index: number,
+    field: keyof (typeof formData.languageLevels)[0],
+    value: string
+  ) => {
+    const updated = [...formData.languageLevels];
+    updated[index] = { ...updated[index], [field]: value };
+    setFormData({ ...formData, languageLevels: updated });
+  };
+
+  const addLanguageLevel = () => {
+    setFormData({
+      ...formData,
+      languageLevels: [...formData.languageLevels, emptyLanguageLevel()],
+    });
+  };
+
+  const removeLanguageLevel = (index: number) => {
+    const updated = formData.languageLevels.filter((_, idx) => idx !== index);
+    setFormData({
+      ...formData,
+      languageLevels: updated.length ? updated : [emptyLanguageLevel()],
+    });
   };
 
   const addExperience = () => {
@@ -166,11 +231,14 @@ const CVGen = () => {
 
   const sections = [
     { id: "basic", label: "Basic Info", icon: <UserIcon className="h-4 w-4" /> },
+    { id: "profile", label: "Profile & Contact", icon: <IdentificationIcon className="h-4 w-4" /> },
     { id: "education", label: "Education", icon: <AcademicCapIcon className="h-4 w-4" /> },
     { id: "experience", label: "Experience", icon: <BriefcaseIcon className="h-4 w-4" /> },
     { id: "skills", label: "Skills", icon: <BoltIcon className="h-4 w-4" /> },
+    { id: "languages", label: "Languages", icon: <LanguageIcon className="h-4 w-4" /> },
     { id: "physical", label: "Physical", icon: <HeartIcon className="h-4 w-4" /> },
     { id: "documents", label: "Documents", icon: <DocumentTextIcon className="h-4 w-4" /> },
+    { id: "style", label: "Style", icon: <SwatchIcon className="h-4 w-4" /> },
   ] as const;
 
   const currentIndex = sections.findIndex((s) => s.id === activeSection);
@@ -223,6 +291,25 @@ const CVGen = () => {
     e.preventDefault();
     setError("");
     setQueuedMessage("");
+
+    const requiredFields: Array<[string, string]> = [
+      ["Full name", formData.name],
+      ["Desired profession", formData.profession],
+      ["Date of birth", formData.dob],
+      ["Gender", formData.gender],
+      ["Father's name", formData.fatherName],
+      ["Mother's name", formData.motherName],
+      ["Nationality", formData.nationality],
+      ["Other languages", formData.languages],
+    ];
+    const missing = requiredFields
+      .filter(([, value]) => !value.trim())
+      .map(([label]) => label);
+    if (missing.length) {
+      setError(`Please complete the required fields first: ${missing.join(", ")}.`);
+      setActiveSection("basic");
+      return;
+    }
 
     try {
       const output = await chooseSavePath("cv.pdf");
@@ -301,10 +388,6 @@ const CVGen = () => {
                 <input type="text" name="nationality" value={formData.nationality} onChange={handleChange} className={inputClass} placeholder="Nationality" required />
               </div>
               <div>
-                <label className={labelClass}>Languages *</label>
-                <input type="text" name="languages" value={formData.languages} onChange={handleChange} className={inputClass} placeholder="English, Nepali, Hindi" required />
-              </div>
-              <div>
                 <label className={labelClass}>Birth Place</label>
                 <input type="text" name="birthPlace" value={formData.birthPlace} onChange={handleChange} className={inputClass} placeholder="Place of birth" />
               </div>
@@ -318,6 +401,54 @@ const CVGen = () => {
                   <option value="Widowed">Widowed</option>
                 </select>
               </div>
+              <div>
+                <label className={labelClass}>Religion</label>
+                <input type="text" name="religion" value={formData.religion} onChange={handleChange} className={inputClass} placeholder="e.g., Hindu" />
+              </div>
+            </div>
+          </div>
+        );
+
+      case "profile":
+        return (
+          <div className="space-y-6">
+            <div>
+              <label className={labelClass}>About Me / Profile Summary</label>
+              <textarea
+                name="profile"
+                value={formData.profile}
+                onChange={handleChange}
+                rows={4}
+                className={inputClass}
+                placeholder="A short summary of your experience, strengths and goals."
+              />
+              <p className="mt-2 text-xs text-gray-500">
+                Shown as the "About me" section on the CV.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className={labelClass}>Phone</label>
+                <input type="tel" name="phone" value={formData.phone} onChange={handleChange} className={inputClass} placeholder="(+977) 98XXXXXXXX" />
+              </div>
+              <div>
+                <label className={labelClass}>WhatsApp</label>
+                <input type="tel" name="whatsapp" value={formData.whatsapp} onChange={handleChange} className={inputClass} placeholder="+977 98XXXXXXXX" />
+              </div>
+              <div>
+                <label className={labelClass}>Email</label>
+                <input type="email" name="email" value={formData.email} onChange={handleChange} className={inputClass} placeholder="name@example.com" />
+              </div>
+              <div>
+                <label className={labelClass}>LinkedIn</label>
+                <input type="text" name="linkedin" value={formData.linkedin} onChange={handleChange} className={inputClass} placeholder="linkedin.com/in/username" />
+              </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>Address</label>
+              <input type="text" name="address" value={formData.address} onChange={handleChange} className={inputClass} placeholder="Street, city, country" />
             </div>
           </div>
         );
@@ -420,6 +551,86 @@ const CVGen = () => {
               <PlusIcon className="h-5 w-5" />
               Add Another Skill
             </button>
+          </div>
+        );
+
+      case "languages":
+        return (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className={labelClass}>Mother Tongue</label>
+                <input type="text" name="motherTongue" value={formData.motherTongue} onChange={handleChange} className={inputClass} placeholder="e.g., Nepali" />
+              </div>
+              <div>
+                <label className={labelClass}>Other Languages *</label>
+                <input type="text" name="languages" value={formData.languages} onChange={handleChange} className={inputClass} placeholder="English, Hindi" required />
+              </div>
+            </div>
+
+            <div className="border-t border-gray-200 pt-6">
+              <div className="mb-4">
+                <h3 className="text-base font-semibold text-gray-900">CEFR Language Levels</h3>
+                <p className="text-sm text-gray-600">
+                  Optional. A1 is beginner and C2 is fluent.
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                {formData.languageLevels.map((level, index) => (
+                  <div key={index} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                    <div className="flex justify-between items-center mb-3 gap-3">
+                      <input
+                        type="text"
+                        value={level.language}
+                        onChange={(e) => handleLanguageLevelChange(index, "language", e.target.value)}
+                        className={inputClass}
+                        placeholder="Language (e.g., English)"
+                      />
+                      {formData.languageLevels.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeLanguageLevel(index)}
+                          className="px-4 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors duration-200 text-sm font-medium"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                      {(
+                        [
+                          ["listening", "Listening"],
+                          ["reading", "Reading"],
+                          ["writing", "Writing"],
+                          ["spokenProduction", "Spoken prod."],
+                          ["spokenInteraction", "Spoken inter."],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <div key={field}>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
+                          <select
+                            value={level[field]}
+                            onChange={(e) => handleLanguageLevelChange(index, field, e.target.value)}
+                            className="w-full px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all duration-200 text-sm"
+                          >
+                            <option value="">-</option>
+                            {["A1", "A2", "B1", "B2", "C1", "C2"].map((cefr) => (
+                              <option key={cefr} value={cefr}>{cefr}</option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button type="button" onClick={addLanguageLevel} className="mt-4 w-full py-3 border-2 border-dashed border-gray-300 rounded-lg text-gray-600 hover:border-primary hover:text-primary transition-all duration-200 flex items-center justify-center gap-2 font-medium">
+                <PlusIcon className="h-5 w-5" />
+                Add Another Language
+              </button>
+            </div>
           </div>
         );
 
@@ -530,7 +741,46 @@ const CVGen = () => {
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        );
 
+      case "style":
+        return (
+          <div className="space-y-6">
+            <div>
+              <h3 className="text-base font-semibold text-gray-900 mb-1">CV Layout</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Choose the look you want. All layouts include the Europass branding and the same information.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {CV_TEMPLATES.map((template) => {
+                  const selected = formData.template === template.id;
+                  return (
+                    <button
+                      key={template.id}
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, template: template.id }))
+                      }
+                      className={`text-left rounded-xl border-2 p-4 transition-all duration-200 ${
+                        selected
+                          ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                          : "border-gray-200 hover:border-primary/50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="font-semibold text-gray-900">{template.name}</span>
+                        {selected && <CheckCircleIcon className="h-5 w-5 text-primary" />}
+                      </div>
+                      <p className="text-sm text-gray-600">{template.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-gray-200 pt-6 space-y-4">
               <label className="flex items-center gap-3 text-sm font-medium text-gray-700">
                 <input
                   type="checkbox"
@@ -538,8 +788,11 @@ const CVGen = () => {
                   onChange={(e) => setFormData((prev) => ({ ...prev, addLogo: e.target.checked }))}
                   className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
                 />
-                Add company logo to CV
+                Add Leading company logo to the footer
               </label>
+              <p className="text-xs text-gray-500">
+                The Europass brandmark is always included at the top of the CV.
+              </p>
             </div>
           </div>
         );
@@ -588,6 +841,7 @@ const CVGen = () => {
                   <ul className="text-sm text-gray-700 space-y-1">
                     <li className="flex items-start gap-2"><span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" /><span>Press <strong>Enter</strong> to move to the next field.</span></li>
                     <li className="flex items-start gap-2"><span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" /><span>Use the section tabs to jump between parts of the CV.</span></li>
+                    <li className="flex items-start gap-2"><span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" /><span>Pick a CV layout in the <strong>Style</strong> tab before adding it to the queue.</span></li>
                     <li className="flex items-start gap-2"><span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" /><span>The generated CV is added to the queue so you can continue working.</span></li>
                   </ul>
                 </div>

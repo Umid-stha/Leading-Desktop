@@ -46,8 +46,10 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.4.
+            Windows installer for Leading Desktop v0.1.5.
 
+            - Fixed MOL signing failing while the signature model loaded
+            - Pinned Python sidecar dependencies so future builds stay reproducible
             - Redesigned Europa CV with a cleaner two-column layout and larger, light-blue-accented typography
             - Consistent CV generator layout with the MOL Signer
             - Press Enter to advance to the next CV field instead of submitting the form
