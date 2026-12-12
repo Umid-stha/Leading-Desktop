@@ -40,10 +40,22 @@ LARGE_COMPONENT_AREA_FRACTION = 0.25
 SMALL_OUTLIER_GAP_MIN_PX = 10
 SMALL_OUTLIER_GAP_WIDTH_FRACTION = 0.05
 
-ALPHA_BLUR_SIGMA = 9
-ALPHA_LOW_PERCENTILE = 10
-ALPHA_HIGH_PERCENTILE = 90
+ALPHA_BLUR_SIGMA = 4.0
+ALPHA_LOW_PERCENTILE = 3
+ALPHA_HIGH_PERCENTILE = 99
 MIN_ALPHA_RANGE = 8
+ALPHA_GAMMA = 0.6
+
+# The signature is embedded into a fixed 140x70 pt PDF rect. Native crops can be
+# as small as ~73x41 px, so the PDF renderer upscales them into visible blocks.
+# Pre-upscaling with Lanczos gives the renderer enough pixels for smooth edges
+# (file size grows, but stays tiny next to the rest of the PDF).
+OUTPUT_UPSCALE_FACTOR = 3
+
+# Faint strokes are recovered only when they are connected to the strong
+# adaptive-threshold ink (hysteresis), so isolated paper speckle stays out.
+HYSTERESIS_DARKNESS_FLOOR = 8.0
+HYSTERESIS_DILATE_PX = 1
 
 CROP_PAD_MIN_PX = 3
 CROP_PAD_WIDTH_FRACTION = 0.04
@@ -243,8 +255,38 @@ def _binary_mask(
     return mask
 
 
+def _dilate_mask(mask: np.ndarray, px: int) -> np.ndarray:
+    if px <= 0:
+        return mask
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * px + 1, 2 * px + 1))
+    return cv2.dilate(mask, kernel)
+
+
+def _hysteresis_gate(
+    darkness: np.ndarray, mask: np.ndarray
+) -> np.ndarray:
+    """Keep faint ink only where it connects to the strong strokes.
+
+    This drops isolated paper speckle: specks never touch the adaptive-threshold
+    ink, so they are not part of any kept connected component.
+    """
+    weak = (darkness > HYSTERESIS_DARKNESS_FLOOR).astype(np.uint8)
+    if weak.any() and (mask > 0).any():
+        _, labels = cv2.connectedComponents(weak, connectivity=8)
+        keep = set(np.unique(labels[mask > 0]).tolist()) - {0}
+        gate = np.isin(labels, list(keep))
+    else:
+        gate = np.zeros(darkness.shape, dtype=bool)
+    gate = gate | (mask > 0)
+    return _dilate_mask(gate.astype(np.uint8) * 255, HYSTERESIS_DILATE_PX)
+
+
 def _soft_alpha(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Use local ink darkness for anti-aliased, non-jagged edges."""
+    """Build a crisp, contrasty alpha from local ink darkness.
+
+    Faint strokes are recovered with hysteresis so detail is not lost, while a
+    feathered gate keeps paper speckle out (no reintroduced noise).
+    """
     background = cv2.GaussianBlur(gray, (0, 0), sigmaX=ALPHA_BLUR_SIGMA)
     darkness = np.clip(
         background.astype(np.float32) - gray.astype(np.float32), 0, 255
@@ -258,10 +300,12 @@ def _soft_alpha(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
     if high - low < MIN_ALPHA_RANGE:
         low, high = 0.0, 255.0
 
-    alpha = np.clip((darkness - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
-    alpha[mask == 0] = 0
-    alpha = cv2.GaussianBlur(alpha, (3, 3), 0)
-    alpha[mask == 0] = 0
+    alpha = np.clip((darkness - low) * 255.0 / (high - low), 0, 255)
+    alpha = np.power(alpha / 255.0, ALPHA_GAMMA) * 255.0
+
+    gate = _hysteresis_gate(darkness, mask).astype(np.float32) / 255.0
+    gate = cv2.GaussianBlur(gate, (3, 3), 0)
+    alpha = np.clip(alpha * gate, 0, 255).astype(np.uint8)
     return alpha
 
 
@@ -319,6 +363,19 @@ def _refine_crop(crop: np.ndarray, debug_dir: Path | None) -> np.ndarray:
     return rgba
 
 
+def _upscale_for_embedding(rgba: np.ndarray) -> np.ndarray:
+    """Pre-upscale so the PDF renderer does not show blocky edges."""
+    if OUTPUT_UPSCALE_FACTOR <= 1:
+        return rgba
+    return cv2.resize(
+        rgba,
+        None,
+        fx=OUTPUT_UPSCALE_FACTOR,
+        fy=OUTPUT_UPSCALE_FACTOR,
+        interpolation=cv2.INTER_LANCZOS4,
+    )
+
+
 def extract_signature(
     image_path: str | Path,
     passport_type: str,
@@ -350,6 +407,7 @@ def extract_signature(
     _debug_image(debug_dir, "debug_1_signature_crop.png", crop)
 
     rgba = _refine_crop(crop, debug_dir)
+    rgba = _upscale_for_embedding(rgba)
     ok, encoded = cv2.imencode(".png", rgba)
     if not ok:
         raise RuntimeError("Could not encode the refined signature as PNG")

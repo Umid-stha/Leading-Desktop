@@ -46,17 +46,12 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.5.
+            Windows installer for Leading Desktop v0.1.6.
 
-            - Fixed MOL signing failing while the signature model loaded
-            - Pinned Python sidecar dependencies so future builds stay reproducible
-            - Redesigned Europa CV with a cleaner two-column layout and larger, light-blue-accented typography
-            - Consistent CV generator layout with the MOL Signer
-            - Press Enter to advance to the next CV field instead of submitting the form
-            - Actual LMP logo in the app sidebar
-            - Warm Python sidecar and background model preload for faster CV and MOL jobs
-            - Background job queue with completion notifications
-            - Improved passport signature detection and PNG cleanup
+            - Sharper, higher-contrast signatures: faint strokes are recovered while background speckle stays out
+            - Smoother signatures in the signed PDF via pre-upscaled raster output
+            - Signature and thumb stamp now stay fully inside the printed signature box
+            - Deflated PDF output keeps signed documents the same size
           releaseDraft: false
           prerelease: false
           args: --bundles nsis
