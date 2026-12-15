@@ -30,6 +30,48 @@ LOGO_PATH = ROOT / "assets" / "logoLMP.jpg"
 EUROPASS_LOGO_PATH = ROOT / "assets" / "europass-logo.jpg"
 EUROPASS_LOGO_RATIO = 187 / 880  # height / width of the bundled JPEG
 
+def _save_pdf(document: "fitz.Document", output_path: Path) -> None:
+    """Save a PDF safely, replacing an existing file without crashing on Windows."""
+    import os
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output_path.with_name(f".{output_path.name}.tmp")
+    backup = output_path.with_name(f".{output_path.name}.bak")
+    for path in (tmp, backup):
+        try:
+            if path.exists():
+                path.unlink()
+        except Exception:
+            pass
+
+    document.save(str(tmp), deflate=True)
+
+    replaced = False
+    try:
+        if output_path.exists():
+            try:
+                os.replace(str(output_path), str(backup))
+                replaced = True
+            except Exception:
+                os.unlink(str(output_path))
+        os.replace(str(tmp), str(output_path))
+    except Exception:
+        if replaced and backup.exists() and not output_path.exists():
+            try:
+                os.replace(str(backup), str(output_path))
+            except Exception:
+                pass
+        raise
+    finally:
+        for path in (tmp, backup):
+            try:
+                if path.exists():
+                    path.unlink()
+            except Exception:
+                pass
+
+
 REQUIRED_FIELDS = [
     "name",
     "profession",
@@ -2028,7 +2070,7 @@ def generate_cv(data: dict[str, Any], output: str | Path) -> dict[str, str]:
 
         output_path = Path(output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        document.save(output_path)
+        _save_pdf(document, output_path)
     finally:
         document.close()
 

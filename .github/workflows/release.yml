@@ -46,12 +46,13 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.6.
+            Windows installer for Leading Desktop v0.1.7.
 
-            - Sharper, higher-contrast signatures: faint strokes are recovered while background speckle stays out
-            - Smoother signatures in the signed PDF via pre-upscaled raster output
-            - Signature and thumb stamp now stay fully inside the printed signature box
-            - Deflated PDF output keeps signed documents the same size
+            - MOL save dialog now defaults to the original PDF name (and lets you rename), instead of always using signed_output.pdf
+            - Fixed MOL/CV generation crashing when the chosen output file already exists
+            - CV save dialog now defaults to "<Name> CV.pdf"
+            - After adding a CV to the queue, choose to continue editing or start a new one (template/logo kept)
+            - Clearer required vs optional field labels in the CV form
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

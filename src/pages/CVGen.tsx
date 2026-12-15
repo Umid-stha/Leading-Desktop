@@ -42,11 +42,11 @@ const emptyLanguageLevel = () => ({
   spokenInteraction: "",
 });
 
-const createInitialFormData = () => ({
+const createInitialFormDataBase = () => ({
   name: "",
   profession: "",
   profile: "",
-  template: "europa",
+  template: "europa" as "europa" | "europass" | "minimal",
   dob: "",
   fatherName: "",
   birthPlace: "",
@@ -88,6 +88,17 @@ const createInitialFormData = () => ({
   addLogo: false,
 });
 
+type CVFormData = ReturnType<typeof createInitialFormDataBase>;
+
+const createInitialFormData = (options?: { preserveStyle?: boolean; from?: CVFormData }) => {
+  const base = createInitialFormDataBase();
+  if (options?.preserveStyle && options.from) {
+    base.template = options.from.template;
+    base.addLogo = options.from.addLogo;
+  }
+  return base;
+};
+
 const CV_TEMPLATES = [
   {
     id: "europa",
@@ -110,6 +121,7 @@ const CVGen = () => {
   const [addImage, setAddImage] = useState(false);
   const [formData, setFormData] = useState(createInitialFormData);
   const [showModal, setShowModal] = useState(false);
+  const [showPostSubmitModal, setShowPostSubmitModal] = useState(false);
   const [outputPath, setOutputPath] = useState("");
   const [activeSection, setActiveSection] = useState("basic");
   const [error, setError] = useState("");
@@ -312,7 +324,11 @@ const CVGen = () => {
     }
 
     try {
-      const output = await chooseSavePath("cv.pdf");
+      const baseName = (formData.name.trim() || "CV").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+      const defaultName = baseName.toLowerCase() === "cv"
+        ? "CV.pdf"
+        : (/\.pdf$/i.test(baseName) ? baseName : `${baseName} CV.pdf`);
+      const output = await chooseSavePath(defaultName);
       if (!output) return;
 
       const payload: Record<string, unknown> = { output };
@@ -335,10 +351,8 @@ const CVGen = () => {
       });
 
       setSubmittedJobId(jobId);
-      setQueuedMessage(`${title} was added to the queue. You can start another CV.`);
-      setFormData(createInitialFormData());
-      setAddImage(false);
-      setActiveSection("basic");
+      setQueuedMessage(`${title} was added to the queue.`);
+      setShowPostSubmitModal(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -873,7 +887,7 @@ const CVGen = () => {
                 {sections.find((s) => s.id === activeSection)?.label}
               </h2>
               <p className="text-sm text-gray-600">
-                Fill in the details below. Fields marked with * are required.
+                Fill in the details below. <span className="text-red-600 font-medium">*</span> marks a required field. All others are optional.
               </p>
             </div>
 
@@ -945,6 +959,43 @@ const CVGen = () => {
                 className="flex-1 py-3 bg-primary text-white rounded-xl hover:bg-primary/90 transition-all duration-200 font-medium"
               >
                 Open CV
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showPostSubmitModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-3xl p-8 max-w-md w-full mx-auto transform animate-scale-in">
+            <div className="text-center mb-6">
+              <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                <DocumentTextIcon className="h-8 w-8 text-primary" />
+              </div>
+              <h3 className="text-2xl font-bold text-gray-800 mb-2">CV added to queue</h3>
+              <p className="text-gray-600">Do you want to keep editing this CV, or start a new one?</p>
+            </div>
+
+            <div className="flex gap-4">
+              <button
+                onClick={() => setShowPostSubmitModal(false)}
+                className="flex-1 py-3 border border-gray-300 text-gray-700 rounded-xl hover:border-gray-400 transition-all duration-200 font-medium"
+              >
+                Continue editing
+              </button>
+              <button
+                onClick={() => {
+                  setFormData((prev) =>
+                    createInitialFormData({ preserveStyle: true, from: prev })
+                  );
+                  setAddImage(false);
+                  setActiveSection("basic");
+                  setError("");
+                  setShowPostSubmitModal(false);
+                }}
+                className="flex-1 py-3 bg-primary text-white rounded-xl hover:bg-primary/90 transition-all duration-200 font-medium"
+              >
+                Start new
               </button>
             </div>
           </div>

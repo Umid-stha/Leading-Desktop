@@ -132,8 +132,16 @@ const PDFSigner = () => {
     }
 
     try {
-      const output = await chooseSavePath("signed_output.pdf");
+      const originalName = formData.input_pdf.name?.trim() || "document.pdf";
+      const defaultName = /\.pdf$/i.test(originalName)
+        ? originalName
+        : `${originalName}.pdf`;
+      const output = await chooseSavePath(defaultName);
       if (!output) return;
+      if (output === formData.input_pdf.path) {
+        setError("Choose a different output file name or location so the original PDF is not overwritten.");
+        return;
+      }
 
       const title = `Sign ${formData.input_pdf.name}`;
       const jobId = enqueueJob({

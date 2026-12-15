@@ -18,6 +18,55 @@ class InvalidPdf(RuntimeError):
     pass
 
 
+def _save_pdf(doc: "fitz.Document", output_path: Path) -> None:
+    """Save a PDF safely, replacing an existing file without crashing on Windows.
+
+    PyMuPDF cannot always save over an open file on Windows, and a direct rename
+    fails when the destination exists. Save to a sibling temp file, back up the
+    destination, move the temp in, then remove the backup.
+    """
+    import os
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output_path.with_name(f".{output_path.name}.tmp")
+    backup = output_path.with_name(f".{output_path.name}.bak")
+    for path in (tmp, backup):
+        try:
+            if path.exists():
+                path.unlink()
+        except Exception:
+            pass
+
+    doc.save(str(tmp), deflate=True)
+
+    replaced = False
+    try:
+        if output_path.exists():
+            try:
+                os.replace(str(output_path), str(backup))
+                replaced = True
+            except Exception:
+                # Backup failed (e.g. destination locked): fall back to unlink.
+                os.unlink(str(output_path))
+        os.replace(str(tmp), str(output_path))
+    except Exception:
+        # Best effort: restore the original.
+        if replaced and backup.exists() and not output_path.exists():
+            try:
+                os.replace(str(backup), str(output_path))
+            except Exception:
+                pass
+        raise
+    finally:
+        for path in (tmp, backup):
+            try:
+                if path.exists():
+                    path.unlink()
+            except Exception:
+                pass
+
+
 SIGNATURE_BOX_W = 140.0
 SIGNATURE_BOX_H = 70.0
 THUMB_BOX = 60.0
@@ -173,7 +222,7 @@ def sign_pdf(
     page.insert_image(thumb_rect, filename=str(thumb_path))
 
     # insert_image stores raw pixels; deflate keeps the upscaled signature small.
-    doc.save(output_path, deflate=True)
+    _save_pdf(doc, output_path)
     doc.close()
 
     return {
