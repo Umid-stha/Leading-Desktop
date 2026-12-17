@@ -46,13 +46,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.7.
+            Windows installer for Leading Desktop v0.1.8.
 
-            - MOL save dialog now defaults to the original PDF name (and lets you rename), instead of always using signed_output.pdf
-            - Fixed MOL/CV generation crashing when the chosen output file already exists
-            - CV save dialog now defaults to "<Name> CV.pdf"
-            - After adding a CV to the queue, choose to continue editing or start a new one (template/logo kept)
-            - Clearer required vs optional field labels in the CV form
+            - MOL signed output now defaults to "<original name> - signed.pdf" to avoid overwriting the original file
+            - CV generator supports adding multiple education entries
+            - Education entries render correctly across all CV templates
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

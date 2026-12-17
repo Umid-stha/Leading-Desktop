@@ -133,9 +133,11 @@ const PDFSigner = () => {
 
     try {
       const originalName = formData.input_pdf.name?.trim() || "document.pdf";
-      const defaultName = /\.pdf$/i.test(originalName)
-        ? originalName
-        : `${originalName}.pdf`;
+      const dot = originalName.lastIndexOf(".");
+      const base = dot > 0 ? originalName.slice(0, dot) : originalName;
+      const ext = dot > 0 ? originalName.slice(dot) : ".pdf";
+      const safeExt = /\.pdf$/i.test(ext) ? ext : ".pdf";
+      const defaultName = `${base} - signed${safeExt}`;
       const output = await chooseSavePath(defaultName);
       if (!output) return;
       if (output === formData.input_pdf.path) {

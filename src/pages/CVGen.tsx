@@ -42,6 +42,8 @@ const emptyLanguageLevel = () => ({
   spokenInteraction: "",
 });
 
+const emptyEducation = () => ({ degree: "", institute: "", country: "" });
+
 const createInitialFormDataBase = () => ({
   name: "",
   profession: "",
@@ -63,9 +65,7 @@ const createInitialFormDataBase = () => ({
   whatsapp: "",
   email: "",
   linkedin: "",
-  education: "",
-  education_institute: "",
-  education_country: "",
+  educations: [emptyEducation()],
   experiences: [
     {
       company: "",
@@ -217,6 +217,28 @@ const CVGen = () => {
     setFormData({ ...formData, experiences: updated });
   };
 
+  const addEducation = () => {
+    setFormData({
+      ...formData,
+      educations: [...formData.educations, emptyEducation()],
+    });
+  };
+
+  const removeEducation = (index: number) => {
+    const updated = formData.educations.filter((_, idx) => idx !== index);
+    setFormData({ ...formData, educations: updated.length ? updated : [emptyEducation()] });
+  };
+
+  const handleEducationChange = (
+    index: number,
+    field: keyof (typeof formData.educations)[0],
+    value: string
+  ) => {
+    const updated = [...formData.educations];
+    updated[index] = { ...updated[index], [field]: value };
+    setFormData({ ...formData, educations: updated });
+  };
+
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
     if (!selected) return;
@@ -313,6 +335,7 @@ const CVGen = () => {
       ["Mother's name", formData.motherName],
       ["Nationality", formData.nationality],
       ["Other languages", formData.languages],
+      ["Education degree", formData.educations[0]?.degree || ""],
     ];
     const missing = requiredFields
       .filter(([, value]) => !value.trim())
@@ -333,7 +356,7 @@ const CVGen = () => {
 
       const payload: Record<string, unknown> = { output };
       Object.entries(formData).forEach(([key, value]) => {
-        if (key === "experiences" || key === "skills") {
+        if (key === "experiences" || key === "skills" || key === "languageLevels" || key === "educations") {
           payload[key] = value;
         } else if (key === "image") {
           payload.image = value ? (value as PickedFile).path : null;
@@ -341,6 +364,12 @@ const CVGen = () => {
           payload[key] = value;
         }
       });
+
+      // Backward-compatible single education fields for the Python renderer.
+      const firstEdu = formData.educations[0] || { degree: "", institute: "", country: "" };
+      payload.education = firstEdu.degree || "";
+      payload.education_institute = firstEdu.institute || "";
+      payload.education_country = firstEdu.country || "";
 
       const title = `CV · ${formData.name.trim() || "Untitled"}`;
       const jobId = enqueueJob({
@@ -470,20 +499,59 @@ const CVGen = () => {
       case "education":
         return (
           <div className="space-y-6">
-            <div>
-              <label className={labelClass}>Education Degree *</label>
-              <input type="text" name="education" value={formData.education} onChange={handleChange} className={inputClass} placeholder="Degree or qualification" required />
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <label className={labelClass}>Institute/University Name</label>
-                <input type="text" name="education_institute" value={formData.education_institute} onChange={handleChange} className={inputClass} placeholder="Name of institution" />
+            {formData.educations.map((edu, index) => (
+              <div key={index} className="border border-gray-200 rounded-lg p-6 bg-gray-50">
+                <div className="flex justify-between items-center mb-4">
+                  <h3 className="text-base font-semibold text-gray-900">Education #{index + 1}</h3>
+                  {formData.educations.length > 1 && (
+                    <button type="button" onClick={() => removeEducation(index)} className="text-red-600 hover:text-red-700 text-sm font-medium">
+                      Remove
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className={labelClass}>Education Degree {index === 0 ? "*" : "(optional)"}</label>
+                    <input
+                      type="text"
+                      value={edu.degree}
+                      onChange={(e) => handleEducationChange(index, "degree", e.target.value)}
+                      className={inputClass}
+                      placeholder="Degree or qualification"
+                      required={index === 0}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className={labelClass}>Institute/University Name</label>
+                      <input
+                        type="text"
+                        value={edu.institute}
+                        onChange={(e) => handleEducationChange(index, "institute", e.target.value)}
+                        className={inputClass}
+                        placeholder="Name of institution"
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Education Country</label>
+                      <input
+                        type="text"
+                        value={edu.country}
+                        onChange={(e) => handleEducationChange(index, "country", e.target.value)}
+                        className={inputClass}
+                        placeholder="Country where you studied"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className={labelClass}>Education Country</label>
-                <input type="text" name="education_country" value={formData.education_country} onChange={handleChange} className={inputClass} placeholder="Country where you studied" />
-              </div>
-            </div>
+            ))}
+
+            <button type="button" onClick={addEducation} className="w-full py-3 border-2 border-dashed border-gray-300 rounded-lg text-gray-600 hover:border-primary hover:text-primary transition-all duration-200 flex items-center justify-center gap-2 font-medium">
+              <PlusIcon className="h-5 w-5" />
+              Add Another Education
+            </button>
           </div>
         );
 

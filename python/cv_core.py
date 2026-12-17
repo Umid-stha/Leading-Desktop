@@ -623,6 +623,27 @@ def _draw_skills(
 # ---------------------------------------------------------------------------
 
 
+def _normalise_educations(data: dict[str, Any]) -> list[dict[str, str]]:
+    raw = data.get("educations")
+    items: list[dict[str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            degree = _text(item.get("degree") or item.get("education"))
+            institute = _text(item.get("institute") or item.get("education_institute"))
+            country = _text(item.get("country") or item.get("education_country"))
+            if degree or institute or country:
+                items.append({"degree": degree, "institute": institute, "country": country})
+    if not items:
+        degree = _text(data.get("education"))
+        institute = _text(data.get("education_institute"))
+        country = _text(data.get("education_country"))
+        if degree or institute or country:
+            items.append({"degree": degree, "institute": institute, "country": country})
+    return items
+
+
 def _draw_education(
     writer: CVWriter,
     data: dict[str, Any],
@@ -630,70 +651,65 @@ def _draw_education(
     accent: tuple[float, float, float] = ACCENT,
     plain_title: bool = False,
 ) -> None:
-    education = _text(data.get("education"))
-    if not education:
+    educations = _normalise_educations(data)
+    if not educations:
         return
 
-    institute = _text(data.get("education_institute")) or "N/A"
-    country = _text(data.get("education_country")) or "N/A"
     inner_width = writer.width - 14.0
-    title_lines = _wrap_text(education, FONT_DISPLAY, 12.5, inner_width)
-    institute_lines = _wrap_text(institute, FONT_BOLD, 10.5, inner_width)
-    country_lines = _wrap_text(country, FONT_REGULAR, 10, inner_width)
-    height = 14.0
-    height += len(title_lines) * 15.0
-    height += len(institute_lines) * 13.0
-    height += len(country_lines) * 12.0
+    blocks: list[tuple[list[str], list[str], list[str], float]] = []
+    total_height = 0.0
+    for index, edu in enumerate(educations):
+        degree = edu.get("degree") or "N/A"
+        institute = edu.get("institute") or "N/A"
+        country = edu.get("country") or "N/A"
+        title_lines = _wrap_text(degree, FONT_DISPLAY, 12.5, inner_width)
+        institute_lines = _wrap_text(institute, FONT_BOLD, 10.5, inner_width)
+        country_lines = _wrap_text(country, FONT_REGULAR, 10, inner_width)
+        height = 14.0
+        height += len(title_lines) * 15.0
+        height += len(institute_lines) * 13.0
+        height += len(country_lines) * 12.0
+        if index < len(educations) - 1:
+            height += 10.0
+        blocks.append((title_lines, institute_lines, country_lines, height))
+        total_height += height
 
     _title(
         writer,
         "Education and training",
         accent=accent,
         plain_title=plain_title,
-        reserve=height + 8,
+        reserve=min(total_height, 90.0) + 8,
     )
     page = writer.page
-    top = writer.y
-    page.draw_rect(
-        fitz.Rect(writer.x, top + 4, writer.x + 4, top + 18),
-        color=None,
-        fill=accent,
-        width=0,
-    )
+    cursor_y = writer.y
+    for title_lines, institute_lines, country_lines, height in blocks:
+        # ensure each block starts on a page with room; title already placed for first
+        if cursor_y != writer.y:
+            pass
+        needed = height + 8
+        if cursor_y + needed > PAGE_HEIGHT - BOTTOM_MARGIN and cursor_y != TOP_MARGIN:
+            writer.y = cursor_y
+            if hasattr(writer, "new_page"):
+                writer.new_page()
+            else:
+                writer.page = writer.document.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+                writer.y = TOP_MARGIN
+            page = writer.page
+            cursor_y = writer.y
+        top = cursor_y
+        page.draw_rect(
+            fitz.Rect(writer.x, top + 4, writer.x + 4, top + 18),
+            color=None,
+            fill=accent,
+            width=0,
+        )
+        cursor_y = _draw_lines(page, writer.x + 14, cursor_y, title_lines, FONT_DISPLAY, 12.5, NAVY, 15.0)
+        cursor_y = _draw_lines(page, writer.x + 14, cursor_y, institute_lines, FONT_BOLD, 10.5, accent, 13.0)
+        cursor_y = _draw_lines(page, writer.x + 14, cursor_y, country_lines, FONT_REGULAR, 10, MUTED, 12.0)
+        cursor_y = top + height
 
-    cursor_y = top
-    cursor_y = _draw_lines(
-        page,
-        writer.x + 14,
-        cursor_y,
-        title_lines,
-        FONT_DISPLAY,
-        12.5,
-        NAVY,
-        15.0,
-    )
-    cursor_y = _draw_lines(
-        page,
-        writer.x + 14,
-        cursor_y,
-        institute_lines,
-        FONT_BOLD,
-        10.5,
-        accent,
-        13.0,
-    )
-    _draw_lines(
-        page,
-        writer.x + 14,
-        cursor_y,
-        country_lines,
-        FONT_REGULAR,
-        10,
-        MUTED,
-        12.0,
-    )
-
-    writer.y = top + height + 14.0
+    writer.y = cursor_y + 4.0
 
 
 # ---------------------------------------------------------------------------
@@ -2015,6 +2031,10 @@ def generate_cv(data: dict[str, Any], output: str | Path) -> dict[str, str]:
     missing = [field for field in REQUIRED_FIELDS if not data.get(field)]
     if missing:
         raise ValueError(f"Missing required fields: {', '.join(missing)}")
+
+    educations = _normalise_educations(data)
+    if not educations or not educations[0].get("degree"):
+        raise ValueError("Missing required field: education")
 
     experiences = _parse_json_value(data.get("experiences"), [])
     if not isinstance(experiences, list):
