@@ -46,11 +46,10 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.8.
+            Windows installer for Leading Desktop v0.1.9.
 
-            - MOL signed output now defaults to "<original name> - signed.pdf" to avoid overwriting the original file
-            - CV generator supports adding multiple education entries
-            - Education entries render correctly across all CV templates
+            - Signatures now use a clean variable-width digital-pen redraw that keeps thick/thin stroke details
+            - Restores Nepali pen strokes and fine signature details while keeping smooth, crisp edges in signed PDFs
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

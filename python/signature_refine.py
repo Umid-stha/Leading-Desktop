@@ -44,18 +44,32 @@ ALPHA_BLUR_SIGMA = 4.0
 ALPHA_LOW_PERCENTILE = 3
 ALPHA_HIGH_PERCENTILE = 99
 MIN_ALPHA_RANGE = 8
-ALPHA_GAMMA = 0.6
 
-# The signature is embedded into a fixed 140x70 pt PDF rect. Native crops can be
-# as small as ~73x41 px, so the PDF renderer upscales them into visible blocks.
-# Pre-upscaling with Lanczos gives the renderer enough pixels for smooth edges
-# (file size grows, but stays tiny next to the rest of the PDF).
-OUTPUT_UPSCALE_FACTOR = 3
+# The signature is embedded into a fixed 140x70 pt PDF rect. Draw the final
+# digital-pen strokes at high resolution so the PDF renderer has smooth edges
+# instead of visible pixel blocks, without storing any intermediate files.
+OUTPUT_SCALE = 4
+
+# Variable-width digital-pen redraw: skeletonize the cleaned ink, then restore
+# each stroke's local thickness (from the original ink) so thick/thin weight
+# and fine details survive while edges stay smooth.
+DIGITAL_PEN_MASK_THRESHOLD = 0.11
+DIGITAL_PEN_STROKE_WIDTH_PCT = 1.42
+DIGITAL_PEN_RATIO_MIN = 1.08
+DIGITAL_PEN_RATIO_MAX = 2.50
+DIGITAL_PEN_MIN_AREA = 8
+DIGITAL_PEN_MIN_AREA_RATIO = 0.02
+DIGITAL_PEN_INK = 242.0
+DIGITAL_PEN_ANTIALIAS = 1.6
+DIGITAL_PEN_BLUR_SIGMA = 0.9
+DIGITAL_PEN_COVERAGE_BLUR_SIGMA = 2.0
+DIGITAL_PEN_RADIUS_BLUR_SIGMA = 2.5
+HIGHRES_MIN_GATE_BLUR = 1.0
+HIGHRES_GATE_BLUR_FACTOR = 0.35
 
 # Faint strokes are recovered only when they are connected to the strong
 # adaptive-threshold ink (hysteresis), so isolated paper speckle stays out.
 HYSTERESIS_DARKNESS_FLOOR = 8.0
-HYSTERESIS_DILATE_PX = 1
 
 CROP_PAD_MIN_PX = 3
 CROP_PAD_WIDTH_FRACTION = 0.04
@@ -255,69 +269,233 @@ def _binary_mask(
     return mask
 
 
-def _dilate_mask(mask: np.ndarray, px: int) -> np.ndarray:
-    if px <= 0:
-        return mask
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * px + 1, 2 * px + 1))
-    return cv2.dilate(mask, kernel)
+def _resize_bool(mask: np.ndarray, scale: int) -> np.ndarray:
+    resized = cv2.resize(
+        mask.astype(np.uint8) * 255,
+        None,
+        fx=scale,
+        fy=scale,
+        interpolation=cv2.INTER_CUBIC,
+    )
+    return resized >= 128
 
 
-def _hysteresis_gate(
-    darkness: np.ndarray, mask: np.ndarray
+def _hysteresis_connected_gate(
+    darkness: np.ndarray, strategy_mask: np.ndarray
 ) -> np.ndarray:
-    """Keep faint ink only where it connects to the strong strokes.
-
-    This drops isolated paper speckle: specks never touch the adaptive-threshold
-    ink, so they are not part of any kept connected component.
-    """
+    """Connected faint ink + strong ink, without dilating the gate."""
     weak = (darkness > HYSTERESIS_DARKNESS_FLOOR).astype(np.uint8)
-    if weak.any() and (mask > 0).any():
+    if weak.any() and (strategy_mask > 0).any():
         _, labels = cv2.connectedComponents(weak, connectivity=8)
-        keep = set(np.unique(labels[mask > 0]).tolist()) - {0}
+        keep = set(np.unique(labels[strategy_mask > 0]).tolist()) - {0}
         gate = np.isin(labels, list(keep))
     else:
         gate = np.zeros(darkness.shape, dtype=bool)
-    gate = gate | (mask > 0)
-    return _dilate_mask(gate.astype(np.uint8) * 255, HYSTERESIS_DILATE_PX)
+    return gate | (strategy_mask > 0)
 
 
-def _soft_alpha(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Build a crisp, contrasty alpha from local ink darkness.
-
-    Faint strokes are recovered with hysteresis so detail is not lost, while a
-    feathered gate keeps paper speckle out (no reintroduced noise).
-    """
-    background = cv2.GaussianBlur(gray, (0, 0), sigmaX=ALPHA_BLUR_SIGMA)
-    darkness = np.clip(
-        background.astype(np.float32) - gray.astype(np.float32), 0, 255
+def _highres_alpha_field(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Normalized ink coverage at high resolution with a smooth ink gate."""
+    scale = OUTPUT_SCALE
+    gray_hi = cv2.resize(
+        gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC
     )
-    ink_values = darkness[mask > 0]
+
+    bg_native = cv2.GaussianBlur(gray, (0, 0), sigmaX=ALPHA_BLUR_SIGMA)
+    darkness_native = np.clip(
+        bg_native.astype(np.float32) - gray.astype(np.float32), 0, 255
+    )
+    gate_native = _hysteresis_connected_gate(darkness_native, mask)
+    gate_hi = cv2.resize(
+        gate_native.astype(np.float32) * 255.0,
+        (gray_hi.shape[1], gray_hi.shape[0]),
+        interpolation=cv2.INTER_CUBIC,
+    )
+    gate_hi = np.clip(gate_hi / 255.0, 0.0, 1.0)
+
+    bg_hi = cv2.GaussianBlur(gray_hi, (0, 0), sigmaX=ALPHA_BLUR_SIGMA * scale)
+    darkness_hi = np.clip(
+        bg_hi.astype(np.float32) - gray_hi.astype(np.float32), 0, 255
+    )
+    mask_hi = _resize_bool(mask > 0, scale)
+    ink_values = darkness_hi[mask_hi]
     if ink_values.size == 0:
-        return np.zeros_like(mask)
+        return np.zeros_like(gray_hi, dtype=np.float32)
 
     low = float(np.percentile(ink_values, ALPHA_LOW_PERCENTILE))
     high = float(np.percentile(ink_values, ALPHA_HIGH_PERCENTILE))
     if high - low < MIN_ALPHA_RANGE:
         low, high = 0.0, 255.0
 
-    alpha = np.clip((darkness - low) * 255.0 / (high - low), 0, 255)
-    alpha = np.power(alpha / 255.0, ALPHA_GAMMA) * 255.0
+    coverage = np.clip((darkness_hi - low) / (high - low), 0.0, 1.0)
+    gate_hi = cv2.GaussianBlur(
+        gate_hi,
+        (0, 0),
+        sigmaX=max(HIGHRES_MIN_GATE_BLUR, scale * HIGHRES_GATE_BLUR_FACTOR),
+    )
+    return coverage * gate_hi
 
-    gate = _hysteresis_gate(darkness, mask).astype(np.float32) / 255.0
-    gate = cv2.GaussianBlur(gate, (3, 3), 0)
-    alpha = np.clip(alpha * gate, 0, 255).astype(np.uint8)
-    return alpha
 
-
-def _tight_crop(alpha: np.ndarray, bounds: tuple[int, int, int, int]) -> np.ndarray:
+def _tight_crop_scaled(
+    alpha: np.ndarray, bounds: tuple[int, int, int, int], scale: int
+) -> np.ndarray:
     x1, y1, x2, y2 = bounds
-    pad_x = max(CROP_PAD_MIN_PX, round((x2 - x1) * CROP_PAD_WIDTH_FRACTION))
-    pad_y = max(CROP_PAD_MIN_PX, round((y2 - y1) * CROP_PAD_HEIGHT_FRACTION))
-    x1 = max(0, x1 - pad_x)
-    y1 = max(0, y1 - pad_y)
-    x2 = min(alpha.shape[1], x2 + pad_x)
-    y2 = min(alpha.shape[0], y2 + pad_y)
+    pad_x = max(CROP_PAD_MIN_PX, round((x2 - x1) * CROP_PAD_WIDTH_FRACTION)) * scale
+    pad_y = max(CROP_PAD_MIN_PX, round((y2 - y1) * CROP_PAD_HEIGHT_FRACTION)) * scale
+    x1 = max(0, x1 * scale - pad_x)
+    y1 = max(0, y1 * scale - pad_y)
+    x2 = min(alpha.shape[1], x2 * scale + pad_x)
+    y2 = min(alpha.shape[0], y2 * scale + pad_y)
     return alpha[y1:y2, x1:x2]
+
+
+def _zhang_suen_thin(binary: np.ndarray) -> np.ndarray:
+    """Zhang-Suen thinning; returns a 1-pixel-wide skeleton."""
+    work = np.pad(binary.astype(np.uint8), 1)
+    changed = True
+    while changed:
+        changed = False
+        for step in (0, 1):
+            p2 = work[:-2, 1:-1]
+            p3 = work[:-2, 2:]
+            p4 = work[1:-1, 2:]
+            p5 = work[2:, 2:]
+            p6 = work[2:, 1:-1]
+            p7 = work[2:, :-2]
+            p8 = work[1:-1, :-2]
+            p9 = work[:-2, :-2]
+            center = work[1:-1, 1:-1].astype(bool)
+            neighbors = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+            seq = (p2, p3, p4, p5, p6, p7, p8, p9, p2)
+            transitions = sum(
+                ((seq[i] == 0) & (seq[i + 1] == 1)).astype(np.uint8)
+                for i in range(8)
+            )
+            if step == 0:
+                removable = (
+                    center
+                    & (neighbors >= 2)
+                    & (neighbors <= 6)
+                    & (transitions == 1)
+                    & ~((p2 > 0) & (p4 > 0) & (p6 > 0))
+                    & ~((p4 > 0) & (p6 > 0) & (p8 > 0))
+                )
+            else:
+                removable = (
+                    center
+                    & (neighbors >= 2)
+                    & (neighbors <= 6)
+                    & (transitions == 1)
+                    & ~((p2 > 0) & (p4 > 0) & (p8 > 0))
+                    & ~((p2 > 0) & (p6 > 0) & (p8 > 0))
+                )
+            if removable.any():
+                work[1:-1, 1:-1][removable] = 0
+                changed = True
+    return work[1:-1, 1:-1].astype(bool)
+
+
+def _nearest_skeleton_radius(
+    binary: np.ndarray, skeleton: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Map every pixel to the smoothed original half-width at its nearest skeleton."""
+    half_width = cv2.distanceTransform(
+        binary.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE
+    ).astype(np.float32)
+    weight = skeleton.astype(np.float32)
+    smoothed_num = cv2.GaussianBlur(
+        half_width * weight, (0, 0), DIGITAL_PEN_RADIUS_BLUR_SIGMA
+    )
+    smoothed_den = cv2.GaussianBlur(
+        weight, (0, 0), DIGITAL_PEN_RADIUS_BLUR_SIGMA
+    )
+    skeleton_radius = np.where(
+        skeleton, smoothed_num / np.maximum(smoothed_den, 1e-4), 0.0
+    ).astype(np.float32)
+
+    reference = (
+        float(np.median(skeleton_radius[skeleton])) if skeleton.any() else 1.0
+    )
+    distance, labels = cv2.distanceTransformWithLabels(
+        (~skeleton).astype(np.uint8),
+        cv2.DIST_L2,
+        5,
+        labelType=cv2.DIST_LABEL_PIXEL,
+    )
+    lut = np.concatenate(([reference], skeleton_radius[skeleton]))
+    nearest = lut[np.clip(labels, 0, len(lut) - 1)]
+    return nearest.astype(np.float32), distance.astype(np.float32), reference
+
+
+def _digital_pen_alpha(
+    gray: np.ndarray,
+    mask: np.ndarray,
+    bounds: tuple[int, int, int, int],
+) -> np.ndarray:
+    """Clean variable-width skeleton redraw at high resolution."""
+    scale = OUTPUT_SCALE
+    coverage = _highres_alpha_field(gray, mask)
+    smoothed = cv2.GaussianBlur(
+        coverage.astype(np.float32), (0, 0), DIGITAL_PEN_COVERAGE_BLUR_SIGMA
+    )
+    binary = smoothed > DIGITAL_PEN_MASK_THRESHOLD
+
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        binary.astype(np.uint8), connectivity=8
+    )
+    clean = np.zeros_like(binary)
+    largest_area = max(
+        (int(stats[label, cv2.CC_STAT_AREA]) for label in range(1, count)),
+        default=0,
+    )
+    keep_area = max(
+        DIGITAL_PEN_MIN_AREA,
+        round(DIGITAL_PEN_MIN_AREA_RATIO * largest_area),
+    )
+    for label in range(1, count):
+        if stats[label, cv2.CC_STAT_AREA] >= keep_area:
+            clean[labels == label] = True
+
+    if not clean.any():
+        empty = np.zeros(
+            (gray.shape[0] * scale, gray.shape[1] * scale), dtype=np.uint8
+        )
+        return _tight_crop_scaled(empty, bounds, scale)
+
+    skeleton = _zhang_suen_thin(clean)
+    if not skeleton.any():
+        empty = np.zeros(
+            (gray.shape[0] * scale, gray.shape[1] * scale), dtype=np.uint8
+        )
+        return _tight_crop_scaled(empty, bounds, scale)
+
+    nearest_radius, distance, reference = _nearest_skeleton_radius(
+        clean, skeleton
+    )
+    x1, _, x2, _ = bounds
+    output_width_hi = (x2 - x1) * scale
+    base_radius = 0.5 * DIGITAL_PEN_STROKE_WIDTH_PCT / 100.0 * output_width_hi
+    ratio = np.clip(
+        nearest_radius / max(reference, 1e-3),
+        DIGITAL_PEN_RATIO_MIN,
+        DIGITAL_PEN_RATIO_MAX,
+    )
+    radius_field = base_radius * ratio
+
+    coverage_out = np.clip(
+        (radius_field + DIGITAL_PEN_ANTIALIAS / 2.0 - distance)
+        / DIGITAL_PEN_ANTIALIAS,
+        0.0,
+        1.0,
+    )
+    coverage_out = coverage_out * coverage_out * (3.0 - 2.0 * coverage_out)
+    alpha = cv2.GaussianBlur(
+        (coverage_out * DIGITAL_PEN_INK).astype(np.float32),
+        (0, 0),
+        sigmaX=DIGITAL_PEN_BLUR_SIGMA,
+    )
+    alpha = np.clip(alpha, 0, 255).astype(np.uint8)
+    return _tight_crop_scaled(alpha, bounds, scale)
 
 
 def _debug_image(debug_dir: Path | None, name: str, image: np.ndarray) -> None:
@@ -353,27 +531,13 @@ def _refine_crop(crop: np.ndarray, debug_dir: Path | None) -> np.ndarray:
     mask = _binary_mask(labels, selected, threshold.shape)
     _debug_image(debug_dir, "debug_4_selected.png", mask)
 
-    alpha = _soft_alpha(gray, mask)
-    alpha = _tight_crop(alpha, _group_bounds(selected))
+    alpha = _digital_pen_alpha(gray, mask, _group_bounds(selected))
     _debug_image(debug_dir, "debug_5_alpha.png", alpha)
 
     rgba = np.zeros((alpha.shape[0], alpha.shape[1], 4), dtype=np.uint8)
     rgba[:, :, 3] = alpha
     _debug_image(debug_dir, "debug_6_final.png", rgba)
     return rgba
-
-
-def _upscale_for_embedding(rgba: np.ndarray) -> np.ndarray:
-    """Pre-upscale so the PDF renderer does not show blocky edges."""
-    if OUTPUT_UPSCALE_FACTOR <= 1:
-        return rgba
-    return cv2.resize(
-        rgba,
-        None,
-        fx=OUTPUT_UPSCALE_FACTOR,
-        fy=OUTPUT_UPSCALE_FACTOR,
-        interpolation=cv2.INTER_LANCZOS4,
-    )
 
 
 def extract_signature(
@@ -407,7 +571,6 @@ def extract_signature(
     _debug_image(debug_dir, "debug_1_signature_crop.png", crop)
 
     rgba = _refine_crop(crop, debug_dir)
-    rgba = _upscale_for_embedding(rgba)
     ok, encoded = cv2.imencode(".png", rgba)
     if not ok:
         raise RuntimeError("Could not encode the refined signature as PNG")
