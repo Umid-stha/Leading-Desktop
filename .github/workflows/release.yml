@@ -46,10 +46,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Leading Desktop __VERSION__"
           releaseBody: |
-            Windows installer for Leading Desktop v0.1.9.
+            Windows installer for Leading Desktop ${{ github.ref_name }}.
 
-            - Signatures now use a clean variable-width digital-pen redraw that keeps thick/thin stroke details
-            - Restores Nepali pen strokes and fine signature details while keeping smooth, crisp edges in signed PDFs
+            - MOL Signer preserves scanned handwriting with natural smoothing and darker ink.
+            - Reduces faint detached specks and limits enlargement of small scans.
+            - Restores Windows drag and drop for the MOL document, passport and thumb image.
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

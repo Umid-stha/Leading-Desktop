@@ -7,7 +7,7 @@ from typing import Any
 
 import pymupdf as fitz
 
-from signature_refine import extract_signature
+from signature_refine import OUTPUT_UPSCALE_FACTOR, extract_signature
 
 
 class SignatureTextNotFound(RuntimeError):
@@ -172,6 +172,18 @@ def _signature_layout(
     return signature_rect, thumb_rect
 
 
+def _signature_placement(slot: fitz.Rect, width: int, height: int) -> fitz.Rect:
+    """Scale from the native crop, keeping the thumb and slot center fixed."""
+    w, h = width / OUTPUT_UPSCALE_FACTOR, height / OUTPUT_UPSCALE_FACTOR
+    fit = min(SIGNATURE_BOX_W / w, SIGNATURE_BOX_H / h)
+    # Small scans hit the 1.2 pt per source pixel enlargement cap.
+    scale = 1.2 * .80 if fit > 1.2 else fit * .90
+    scale = min(scale, slot.width / w, slot.height / h)
+    x, y = (slot.x0 + slot.x1) / 2, (slot.y0 + slot.y1) / 2
+    dx, dy = w * scale / 2, h * scale / 2
+    return fitz.Rect(x - dx, y - dy, x + dx, y + dy)
+
+
 def _require_file(path: str | Path, label: str) -> Path:
     file_path = Path(path)
     if not file_path.is_file():
@@ -217,6 +229,8 @@ def sign_pdf(
     name_rect = matches[0]
 
     signature_rect, thumb_rect = _signature_layout(page, name_rect)
+    image = fitz.Pixmap(signature_png)
+    signature_rect = _signature_placement(signature_rect, image.width, image.height)
 
     page.insert_image(signature_rect, stream=signature_png)
     page.insert_image(thumb_rect, filename=str(thumb_path))

@@ -64,7 +64,7 @@ The Linux dev sidecar wrapper is `src-tauri/binaries/signer-x86_64-unknown-linux
 - CV PDF rendering: drawn locally with PyMuPDF, following the structure of the original `cv_template.html`.
 - MOL PDF placement: matches Django's `sign_pdf` logic, including page 2, first `"Signature"` match, 140x70 signature box, and 60x60 thumb box to the right.
 - Signature detection: copied from `Leading-test/signature_detector.py`.
-- Signature refinement: cleans printed labels/specks, keeps the dominant handwriting cluster, then redraws it as smooth variable-width digital-pen strokes at high resolution, returning PNG bytes instead of writing debug files.
+- Signature refinement preserves scanned handwriting, smooths opacity with less filtering near strong edges, targets a 20% ink increase and removes faint detached noise. MOL placement uses 80% of the capped size for small crops requiring over 1.2 pt per source pixel and 90% of the normal fit otherwise.
 
 Set `LEADING_DEBUG_DIR` to a writable folder if you want the intermediate refinement images written there.
 
