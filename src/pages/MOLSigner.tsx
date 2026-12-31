@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useState,
   type ChangeEvent,
@@ -17,6 +18,8 @@ import {
 } from "@heroicons/react/24/outline";
 import {
   chooseSavePath,
+  fileInfo,
+  isTauri,
   pickFile,
   saveDroppedFile,
   warmupSidecar,
@@ -25,8 +28,16 @@ import {
 import { enqueueJob, useJobs } from "../lib/jobQueue";
 import { formatSize } from "../lib/format";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type FieldName = "input_pdf" | "passport" | "thumb";
+
+function dropTarget(x: number, y: number): FieldName | null {
+  // Tauri reports physical pixels. DOM hit testing uses CSS pixels.
+  const element = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio);
+  const field = element?.closest<HTMLElement>("[data-mol-field]")?.dataset.molField;
+  return field === "input_pdf" || field === "passport" || field === "thumb" ? field : null;
+}
 
 type Detection = {
   found: boolean;
@@ -79,11 +90,54 @@ const PDFSigner = () => {
     }
   }, [submittedJob]);
 
-  const setField = (field: FieldName, file: PickedFile | null) => {
+  const [dragging, setDragging] = useState<FieldName | null>(null);
+  const setField = useCallback((field: FieldName, file: PickedFile | null) => {
     setFormData((prev) => ({ ...prev, [field]: file }));
     setError("");
     setQueuedMessage("");
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const listener = getCurrentWebview().onDragDropEvent(async ({ payload }) => {
+      if (!active) return;
+      if (payload.type === "leave") {
+        setDragging(null);
+        return;
+      }
+      const field = dropTarget(payload.position.x, payload.position.y);
+      if (payload.type !== "drop") {
+        setDragging(field);
+        return;
+      }
+      setDragging(null);
+      if (!field) return;
+      if (payload.paths.length !== 1) {
+        setError("Drop one file at a time.");
+        return;
+      }
+      const [path] = payload.paths;
+      const pdf = field === "input_pdf";
+      if (pdf ? !/\.pdf$/i.test(path) : !/\.(png|jpe?g)$/i.test(path)) {
+        setError(pdf ? "Drop a PDF in the document box." : "Drop a PNG, JPG or JPEG image here.");
+        return;
+      }
+      try {
+        const file = await fileInfo(path);
+        if (active) setField(field, file);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      }
+    });
+    listener.catch(() => {
+      if (active) setError("Could not enable drag and drop. Click a box to select a file.");
+    });
+    return () => {
+      active = false;
+      void listener.then(unlisten => unlisten(), () => {});
+    };
+  }, [setField]);
 
   const handlePick = async (field: FieldName) => {
     try {
@@ -187,7 +241,8 @@ const PDFSigner = () => {
     acceptTypes: string;
   }) => (
     <div
-      className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg p-6 hover:border-primary transition-all duration-200"
+      data-mol-field={fieldName}
+      className={`border-2 border-dashed rounded-lg p-6 hover:border-primary transition-all duration-200 ${dragging === fieldName ? "border-primary bg-blue-50" : "border-gray-300 bg-gray-50"}`}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => handleDrop(event, fieldName)}
     >

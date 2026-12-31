@@ -45,7 +45,7 @@ function requirePath(file: PickedFile): PickedFile {
   return file;
 }
 
-async function fileInfo(path: string): Promise<PickedFile> {
+export async function fileInfo(path: string): Promise<PickedFile> {
   return requirePath(await invoke<PickedFile>("file_info", { path }));
 }
 
